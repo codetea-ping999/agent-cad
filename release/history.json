@@ -22,8 +22,15 @@
    "change": "フェイスプレート締結位置 21.8 mm",
    "date": "2026-11-20",
    "fingerprint": "ab8354d188577762",
-   "geometry": "1669aadf74b43feb",
    "rev": "B"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "4e9a7ba1aeb364b1",
+   "rev": "C"
   }
  ],
  "AC-1002": [
@@ -41,8 +48,15 @@
    "change": "フェイスプレート締結位置 21.8 mm",
    "date": "2026-11-20",
    "fingerprint": "4468947dbe9d0c0e",
-   "geometry": "0e45afa86fbb3e7e",
    "rev": "A"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "53616b1fac05fa79",
+   "rev": "B"
   }
  ],
  "AC-1101": [
@@ -53,6 +67,14 @@
    "date": "2026-10-23",
    "fingerprint": "c16382e3058003c2",
    "rev": "-"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "4f76ffce975e8dd4",
+   "rev": "A"
   }
  ],
  "AC-1201": [
@@ -63,6 +85,14 @@
    "date": "2026-10-23",
    "fingerprint": "0564902ab5dde533",
    "rev": "-"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "b9e483a19d001daf",
+   "rev": "A"
   }
  ],
  "AC-5101": [
@@ -88,8 +118,15 @@
    "change": "製品図 AC-5101 改訂に追従（締結位置 21.8 mm）",
    "date": "2026-11-20",
    "fingerprint": "b747c245f01a3503",
-   "geometry": "b0de7cbd8791c80f",
    "rev": "B"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "8db4869b315be971",
+   "rev": "C"
   }
  ],
  "AC-5102": [
@@ -115,8 +152,15 @@
    "change": "製品図 AC-5102 改訂に追従（締結位置 21.8 mm）",
    "date": "2026-11-20",
    "fingerprint": "dbf112fcde4bd58e",
-   "geometry": "88a8bf0d26447e4a",
    "rev": "B"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "67ab09ee4eed08d4",
+   "rev": "C"
   }
  ],
  "AC-5103": [
@@ -142,8 +186,15 @@
    "change": "製品図 AC-5103 改訂に追従（締結位置 21.8 mm）",
    "date": "2026-11-20",
    "fingerprint": "84c6aeb8f01b0d88",
-   "geometry": "55dfbd9f55c09b45",
    "rev": "B"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "aafd2f19370ab750",
+   "rev": "C"
   }
  ],
  "AC-5201": [
@@ -161,8 +212,15 @@
    "change": "ショットを型内寸法（収縮分拡大）に変更",
    "date": "2026-11-27",
    "fingerprint": "bb6772d7f9a55e78",
-   "geometry": "00f9568eca0b237c",
    "rev": "A"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "9db0acb0bf1876a1",
+   "rev": "B"
   }
  ],
  "AC-5202": [
@@ -173,6 +231,14 @@
    "date": "2026-10-23",
    "fingerprint": "07da1af4d13bbc1b",
    "rev": "-"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "3c301cf781c354d4",
+   "rev": "A"
   }
  ],
  "AC-5203": [
@@ -183,6 +249,14 @@
    "date": "2026-10-23",
    "fingerprint": "3c4cbef393595b4f",
    "rev": "-"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "10cd87275e51e8b5",
+   "rev": "A"
   }
  ],
  "AC-5301": [
@@ -193,6 +267,14 @@
    "date": "2026-10-23",
    "fingerprint": "0f5f7a6714192dd6",
    "rev": "-"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "de05aae74ec048f2",
+   "rev": "A"
   }
  ],
  "AC-5302": [
@@ -203,6 +285,14 @@
    "date": "2026-10-23",
    "fingerprint": "7e2e52fe0e8c9d3d",
    "rev": "-"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "6e11341434e0fd75",
+   "rev": "A"
   }
  ],
  "AC-5303": [
@@ -213,6 +303,14 @@
    "date": "2026-10-23",
    "fingerprint": "aa69222e2a586d98",
    "rev": "-"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "4940d10d9dc3c032",
+   "rev": "A"
   }
  ],
  "AC-5304": [
@@ -223,6 +321,14 @@
    "date": "2026-10-23",
    "fingerprint": "c933bd685544007e",
    "rev": "-"
+  },
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "指紋に形状署名を追加（図面内容は同一）",
+   "date": "2026-11-30",
+   "fingerprint": "abe0972ed0528daa",
+   "rev": "A"
   }
  ]
 }

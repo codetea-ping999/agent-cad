@@ -6,7 +6,8 @@ fingerprints, approvals and the sign-off stamp on the sheet.
   changed part a new number instead of a new revision.
 - The fingerprint covers what the drawing says and the shape it describes: dimension
   texts and tolerances, notes, title block, required features, local roughness, sheet
-  size, and the B-rep's volume, area and extent. It leaves out the sign-off and the
+  size, and the B-rep's volume, area and extent plus a signature of its faces (so a moved
+  hole counts). It leaves out the sign-off and the
   date, so it changes only when the content does.
 - The history (release/history.json) lists each number's revisions, oldest first:
   rev, date, fingerprint, change, approved_by, approved_on. The first issue is "-",
@@ -47,10 +48,9 @@ def shape_props(shape):
 
 
 def geometry_signature(shape):
-    """Hash of the B-rep's faces: type, area and centre of each one, sorted. The fingerprint
-    keeps only volume, area and extent, so moving a hole inside a block leaves it unchanged;
-    this does not. Kept apart from the fingerprint so that revisions approved before it
-    existed stay valid: it is compared only where the history recorded it."""
+    """Hash of the B-rep's faces: type, area and centre of each one, sorted. Volume, area and
+    extent alone do not change when a hole moves inside a block; the face centres do. It is
+    part of the fingerprint, so a changed hole position needs a new revision."""
     faces = []
     for f in shape.faces():
         c = f.center()
@@ -71,7 +71,7 @@ def fingerprint(sheet, shape):
         roughness=[(r["name"], r["required"]) for r in m.get("roughness_local", [])],
         roughness_general=m.get("roughness_general"), finish=m.get("finish"),
         tables=[m.get("hole_table"), m.get("bom")],
-        shape=shape_props(shape))
+        shape=shape_props(shape), faces=geometry_signature(shape))
     s = json.dumps(content, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(s.encode()).hexdigest()[:16]
 
@@ -90,15 +90,7 @@ class History:
             json.dump(self.data, f, ensure_ascii=False, indent=1, sort_keys=True)
             f.write("\n")
 
-    @staticmethod
-    def _same(entry, fp, geom):
-        """Same content: the fingerprint matches and, where the history recorded the
-        geometry signature, that matches too."""
-        if entry["fingerprint"] != fp:
-            return False
-        return not (geom and entry.get("geometry") and entry["geometry"] != geom)
-
-    def state(self, number, fp, today, geom=None):
+    def state(self, number, fp, today):
         """Revision and release state of `number` for a drawing with fingerprint fp.
         Returns dict(rev, approved, entry, pending): `pending` is the history entry this
         build would write (a new first issue, or a refreshed draft), None if unchanged.
@@ -107,19 +99,15 @@ class History:
         es = self.entries(number)
         if not es:
             e = dict(rev=FIRST_REV, date=today, fingerprint=fp, change="初版", approved_by=None, approved_on=None)
-            if geom:
-                e["geometry"] = geom
             return dict(rev=FIRST_REV, approved=False, entry=e, pending=e, error=None)
         last = es[-1]
-        if self._same(last, fp, geom):
+        if last["fingerprint"] == fp:
             return dict(rev=last["rev"], approved=bool(last.get("approved_by")), entry=last, pending=None, error=None)
         if last.get("approved_by"):
             return dict(rev=last["rev"], approved=False, entry=last, pending=None,
                         error=f"出図済みの改訂 {last['rev']} から内容が変わった: "
                               f"`python -m scripts.release revise {number} \"<改訂内容>\"` で改訂を起こすこと")
         e = dict(last, fingerprint=fp, date=today)
-        if geom:
-            e["geometry"] = geom
         return dict(rev=last["rev"], approved=False, entry=e, pending=e, error=None)
 
     def apply(self, number, entry):
@@ -129,27 +117,22 @@ class History:
         else:
             es.append(entry)
 
-    def revise(self, number, change, fp, today, geom=None):
+    def revise(self, number, change, fp, today):
         es = self.entries(number)
         if not es:
             raise ValueError(f"{number}: no first issue yet")
         if not es[-1].get("approved_by"):
             raise ValueError(f"{number}: revision {es[-1]['rev']} is not approved yet; change it in place")
-        e = dict(rev=next_rev(es[-1]["rev"]), date=today, fingerprint=fp, change=change,
-                 approved_by=None, approved_on=None)
-        if geom:
-            e["geometry"] = geom
-        self.data[number].append(e)
+        self.data[number].append(dict(rev=next_rev(es[-1]["rev"]), date=today, fingerprint=fp, change=change,
+                                      approved_by=None, approved_on=None))
 
-    def approve(self, number, fp, by, today, geom=None):
+    def approve(self, number, fp, by, today):
         es = self.entries(number)
         if not es:
             raise ValueError(f"{number}: not in the history (run the release build with --write-history)")
         last = es[-1]
-        if not self._same(last, fp, geom):
+        if last["fingerprint"] != fp:
             raise ValueError(f"{number}: the checked drawing differs from revision {last['rev']} in the history")
-        if geom and not last.get("geometry"):
-            last["geometry"] = geom        # recorded with the approval, so later changes are caught
         last["approved_by"], last["approved_on"] = by, today
 
 

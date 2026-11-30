@@ -298,8 +298,7 @@ def build(only=None, write_history=False, out=OUT):
         sh = g["sheet"]
         dchk = check_sheet(sh)
         fp = rl.fingerprint(sh, g["shape"])
-        geom = rl.geometry_signature(g["shape"])
-        st = hist.state(it["number"], fp, today, geom)
+        st = hist.state(it["number"], fp, today)
         ctx["revs"][it["number"]] = st["rev"]
         if only and it["number"] not in only:
             continue                       # built only for its revision (cited by a tool drawing)
@@ -330,7 +329,7 @@ def build(only=None, write_history=False, out=OUT):
         to_dxf(sh, os.path.join(out, stem_ + ".dxf"))
         if write_history and st["pending"] is not None:
             hist.apply(it["number"], st["pending"])
-        rep = dict(number=it["number"], title=it["title"], kind=g["kind"], rev=st["rev"], status=status, fingerprint=fp, geometry=geom,
+        rep = dict(number=it["number"], title=it["title"], kind=g["kind"], rev=st["rev"], status=status, fingerprint=fp,
                    product=it.get("product"), product_rev=ctx["revs"].get(it.get("product")), sheet=f"{'A3' if sh.size == A3 else 'A2'}",
                    scale=sh.meta["title_block"]["尺度"], gates=gates, pass_=ok, revision_error=st["error"],
                    design_failed=g["design"]["failed"], drawing_failed=[c["check"] for c in post["checks"] if not c["pass"]],
@@ -408,7 +407,7 @@ def approve(numbers, by, out=OUT):
         d = man[n]
         if not d["pass_"]:
             sys.exit(f"{n}: the release gate failed ({d['gates']}); not approved")
-        hist.approve(n, d["fingerprint"], by, rl.today(), d.get("geometry"))
+        hist.approve(n, d["fingerprint"], by, rl.today())
         print(f"{n} rev {d['rev']} approved by {by}")
     hist.save()
 
@@ -416,7 +415,7 @@ def approve(numbers, by, out=OUT):
 def revise(number, change, out=OUT):
     man = _manifest(out)
     hist = rl.History(HISTORY)
-    hist.revise(number, change, man[number]["fingerprint"], rl.today(), man[number].get("geometry"))
+    hist.revise(number, change, man[number]["fingerprint"], rl.today())
     hist.save()
     print(f"{number}: revision {hist.entries(number)[-1]['rev']} started ({change})")
 

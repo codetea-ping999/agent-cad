@@ -42,32 +42,29 @@ def test_history_first_issue_draft_approval_and_revision(tmp_path):
     assert rl.History(str(tmp_path / "h.json")).entries("AC-1")[-1]["rev"] == "A"
 
 
-def test_moving_a_hole_changes_the_geometry_signature_but_not_the_fingerprint(tmp_path):
+def test_moving_a_hole_changes_the_fingerprint_and_voids_the_approval(tmp_path):
     block = Box(20, 20, 10)
     a = block - Pos(4, 0, 0) * Cylinder(2, 10)
     b = block - Pos(-4, 0, 0) * Cylinder(2, 10)
     sh = _sheet()
-    assert rl.fingerprint(sh, a) == rl.fingerprint(sh, b)       # volume, area and extent do not see it
-    ga, gb = rl.geometry_signature(a), rl.geometry_signature(b)
-    assert ga != gb and rl.geometry_signature(a) == ga
-    fp = rl.fingerprint(sh, a)
+    # volume, area and extent are the same; the face positions are not
+    assert rl.shape_props(a) == rl.shape_props(b)
+    fa, fb = rl.fingerprint(sh, a), rl.fingerprint(sh, b)
+    assert fa != fb and rl.fingerprint(sh, a) == fa
     h = rl.History(str(tmp_path / "h.json"))
-    h.apply("AC-1", h.state("AC-1", fp, "2026-10-23", ga)["pending"])
-    h.approve("AC-1", fp, "Reviewer", "2026-10-24", ga)
-    assert h.entries("AC-1")[-1]["geometry"] == ga
-    assert h.state("AC-1", fp, "2026-10-25", ga)["approved"]
-    st = h.state("AC-1", fp, "2026-10-25", gb)                 # the hole moved: not the approved drawing
+    h.apply("AC-1", h.state("AC-1", fa, "2026-10-23")["pending"])
+    h.approve("AC-1", fa, "Reviewer", "2026-10-24")
+    assert h.state("AC-1", fa, "2026-10-25")["approved"]
+    # only the hole moved: the old approval no longer holds and the sheet cannot be released
+    st = h.state("AC-1", fb, "2026-10-25")
     assert st["error"] and not st["approved"]
     with pytest.raises(ValueError):
-        h.approve("AC-1", fp, "Reviewer", "2026-10-26", gb)
-
-
-def test_a_revision_approved_before_the_geometry_signature_stays_valid(tmp_path):
-    h = rl.History(str(tmp_path / "h.json"))
-    h.data["AC-1"] = [dict(rev="-", date="2026-10-23", fingerprint=FP1, change="初版",
-                           approved_by="Reviewer", approved_on="2026-10-24")]
-    st = h.state("AC-1", FP1, "2026-10-25", "g" * 16)           # no signature recorded: fingerprint decides
-    assert st["approved"] and st["error"] is None
+        h.approve("AC-1", fb, "Reviewer", "2026-10-26")        # not the drawing that was approved
+    h.revise("AC-1", "穴位置変更", fb, "2026-10-26")            # needs a new revision ...
+    st = h.state("AC-1", fb, "2026-10-26")
+    assert st["rev"] == "A" and st["error"] is None and not st["approved"]   # ... and a new approval
+    h.approve("AC-1", fb, "Reviewer", "2026-10-27")
+    assert h.state("AC-1", fb, "2026-10-27")["approved"]
 
 
 def test_pmi_requests_leave_out_verification_only_records():
