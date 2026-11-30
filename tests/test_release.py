@@ -42,6 +42,39 @@ def test_history_first_issue_draft_approval_and_revision(tmp_path):
     assert rl.History(str(tmp_path / "h.json")).entries("AC-1")[-1]["rev"] == "A"
 
 
+def test_moving_a_hole_changes_the_fingerprint_and_voids_the_approval(tmp_path):
+    block = Box(20, 20, 10)
+    a = block - Pos(4, 0, 0) * Cylinder(2, 10)
+    b = block - Pos(-4, 0, 0) * Cylinder(2, 10)
+    sh = _sheet()
+    # volume, area and extent are the same; the face positions are not
+    assert rl.shape_props(a) == rl.shape_props(b)
+    fa, fb = rl.fingerprint(sh, a), rl.fingerprint(sh, b)
+    assert fa != fb and rl.fingerprint(sh, a) == fa
+    h = rl.History(str(tmp_path / "h.json"))
+    h.apply("AC-1", h.state("AC-1", fa, "2026-10-23")["pending"])
+    h.approve("AC-1", fa, "Reviewer", "2026-10-24")
+    assert h.state("AC-1", fa, "2026-10-25")["approved"]
+    # only the hole moved: the old approval no longer holds and the sheet cannot be released
+    st = h.state("AC-1", fb, "2026-10-25")
+    assert st["error"] and not st["approved"]
+    with pytest.raises(ValueError):
+        h.approve("AC-1", fb, "Reviewer", "2026-10-26")        # not the drawing that was approved
+    h.revise("AC-1", "穴位置変更", fb, "2026-10-26")            # needs a new revision ...
+    st = h.state("AC-1", fb, "2026-10-26")
+    assert st["rev"] == "A" and st["error"] is None and not st["approved"]   # ... and a new approval
+    h.approve("AC-1", fb, "Reviewer", "2026-10-27")
+    assert h.state("AC-1", fb, "2026-10-27")["approved"]
+
+
+def test_pmi_requests_leave_out_verification_only_records():
+    sh = _sheet()
+    sh.meta["dims"].append(dict(name="bar_bore_clear", measured=0.0, intent=0.0, text="", tol=None))
+    sh.meta["dims"].append(dict(name="window_material_mm3", measured=0.0, intent=0.0, text="", tol=None))
+    reqs = pmi.from_sheet(sh)
+    assert [r["name"] for r in reqs] == ["len"]
+
+
 def _sheet(text="10"):
     sh = Sheet(A3)
     sh.frame_and_title([("図名", "T"), ("図番", "AC-1"), ("材料", "S45C"), ("質量 (計算)", "1 g"), ("尺度", "1:1"),
@@ -114,3 +147,23 @@ def test_hole_groups_and_component_sheet():
     info["holes"][0] = ("冷却穴", 8.0, "X", 3)                     # the tool lacks a channel the design asks for
     r = check_sheet(tool.component_sheet(shape, info))
     assert not r["pass"] and any(c["check"] == "feature.holes.冷却穴" and not c["pass"] for c in r["checks"])
+
+
+def test_forging_drawings_use_the_modeled_hot_die_dimensions(monkeypatch):
+    from agent_cad.parts import stem
+    from agent_cad.process import forging as fg
+    from scripts import release
+
+    p, fp = stem.StemParams(), fg.ForgingParams(flash_t_mm=1.8)
+    blank = Box(100, 25, 65)
+    upper, lower = fg.dies(p, blank, fp)
+    ds = dict(blank=blank, upper=upper, lower=lower, forging=blank)
+    monkeypatch.setattr(release, "forging_case", lambda _: (p, fp, ds, {"pass": True}))
+    ctx = dict(revs={"AC-1001": "A"}, numbers={"forging_upper": "AC-5102", "forging_lower": "AC-5103"})
+    drawing = dict(number="AC-5101", title="鍛造型", case="sample", product="AC-1001")
+
+    for generate in (release.g_forging_assembly, release.g_forging_die("upper"), release.g_forging_die("lower")):
+        checks = check_sheet(generate(drawing, ctx)["sheet"])["checks"]
+        dimensions = [c for c in checks if c["check"].startswith("dim.")]
+        assert len(dimensions) == 3
+        assert all(c["pass"] for c in dimensions), dimensions

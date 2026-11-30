@@ -14,7 +14,7 @@ process checks, revision state). Plus the drawing list (PDF, CSV), the change hi
 a manifest with SHA-256 of every file. `approve` and `revise` read the manifest of the
 last build, so they record the drawing that was actually checked.
 """
-import sys, os, json, csv, argparse
+import sys, os, json, csv, argparse, copy
 from functools import lru_cache
 from build123d import Compound, scale
 from agent_cad import release as rl, pmi
@@ -145,21 +145,11 @@ def _component(it, ctx, shape, mat, block, holes, notes, en):
     return sh, ps
 
 
-def _forging_block(p, fp, ds):
-    """Die block size as fg.dies() makes it. Measured from the dies themselves: the block is
-    built from the blank's flash land (scaled by the shrink factor), and re-deriving it here
-    from the cavity gave a different land and a 0.06 mm mismatch with the drawn die."""
-    k = fg.shrink_factor(p, fp)
-    up, _ = fg.dies(p, ds["blank"], fp)
-    bb = up.bounding_box()
-    t = k * fg.flash_dims(ds["blank"], fp)[2]
-    return (bb.size.X, bb.size.Y, bb.size.Z), k, t
-
-
 def g_forging_die(which):
     def g(it, ctx):
         p, fp, ds, rep = forging_case(it["case"])
-        block, k, t = _forging_block(p, fp, ds)
+        layout = fg.die_layout(p, ds["blank"], fp)
+        block, k, t = layout["size"], layout["shrink_factor"], layout["flash_thickness"]
         sh, ps = _component(it, ctx, ds[which], SKD61, block, [],
                             [_product_note(it, ctx, f"キャビティは鍛造品を熱収縮分 {(k - 1) * 100:.2f} % 拡大。"),
                              f"見切り面は型合わせ面。バリ厚さ {t:.2f} (上下計)、バリ溜まりは外周。型温 {fp.die_temp_C:g} °C で使用。",
@@ -170,7 +160,7 @@ def g_forging_die(which):
 
 def g_forging_assembly(it, ctx):
     p, fp, ds, rep = forging_case(it["case"])
-    block, k, t = _forging_block(p, fp, ds)
+    block = fg.die_layout(p, ds["blank"], fp)["size"]
     up, lo, fo = ds["upper"], ds["lower"], ds["forging"]
     shape = Compound([up, lo, fo])
     n = ctx["numbers"]
@@ -211,7 +201,8 @@ def g_diecast_die(which):
 def g_diecast_assembly(it, ctx):
     p, dp, ds, rep = diecast_case(it["case"])
     lx, hb, lz = ds["block_mm"]
-    mv, cv, pins, shot = ds["moving"], ds["cover"], ds["pins"], ds["shot"]
+    mv, cv, pins = ds["moving"], ds["cover"], ds["pins"]
+    shot = scale(ds["shot"], dc.shrink_factor(dp))     # the cavity is cut for the hot shot: seat it at that size
     shape = Compound([mv, cv, *pins, shot])
     n = ctx["numbers"]
     bom = [("可動型", n["diecast_moving"], "SKD61", 1, ""), ("固定型", n["diecast_cover"], "SKD61", 1, ""),
@@ -255,6 +246,15 @@ def g_mould_part(which):
     return g
 
 
+SUJ2 = ("SUJ2", 7.83)      # JIS G 4805 high-carbon chromium bearing steel (angle pin, per the BOM)
+
+
+def _BOM_STEEL(part, specs):
+    """Material of a standard part as the mould BOM states it: SUJ2 for the angle pin,
+    SKD61 for the core pins, sleeves and ejector pins."""
+    return SUJ2 if part is specs["angle_pin"] else fg.DIE_STEEL
+
+
 def g_mould_assembly(it, ctx):
     p, mp, ms, rep = mould_case(it["case"])
     lx, h, lz = ms["block_mm"]
@@ -280,8 +280,8 @@ def g_mould_assembly(it, ctx):
     s = make_molding.specs(p, ms)
     parts = [PartSpec(f"{n['mould_fixed']}_MOULD_FIXED", ms["fixed"], STEEL_RGB, *st),
              PartSpec(f"{n['mould_moving']}_MOULD_MOVING", ms["moving"], STEEL_RGB, *st),
-             PartSpec(f"{n['mould_slide']}_MOULD_SLIDE", ms["slide"], SLIDE_RGB, *st)] + \
-            [PartSpec(x.name.replace(make_molding.doc_no(p), it["number"]), x.shape, x.color, x.material, x.density_g_cm3)
+             PartSpec(f"{n['mould_slide']}_MOULD_SLIDE", ms["slide"], SLIDE_RGB, *fg.DIE_STEEL)] + \
+            [PartSpec(x.name.replace(make_molding.doc_no(p), it["number"]), x.shape, x.color, *_BOM_STEEL(x, s))
              for x in [s["angle_pin"], *s["core_pins"], *s["sleeves"], *s["pins"]]] + \
             [PartSpec(f"{it['product']}_SHOT", shot_k, make_molding.PART_RGB, p.material, housing.density(p))]
     return dict(sheet=sh, parts=parts, assembly=f"{it['number']}_MOULD", shape=shape, design=_design(rep), kind="型組立")
@@ -410,8 +410,14 @@ def build(only=None, write_history=False, out=OUT):
         gates = {"drawing": dchk["pass"], "step_exchange": xchk["pass"], "pmi": pmichk is None or pmichk["pass"],
                  "design": g["design"]["pass_"], "revision": st["error"] is None}
         ok = all(gates.values())
+        # stamping must not disturb the layout: try it on a copy first, and if the sign-off
+        # would break the layout, stamp the real sheet as failed rather than as checked or released
+        trial = copy.deepcopy(sh)
+        rl.stamp(trial, it["number"], st, hist.entries(it["number"]), ok, today)
+        if not check_sheet(trial)["pass"]:
+            gates["drawing"] = False
+            ok = False
         status = rl.stamp(sh, it["number"], st, hist.entries(it["number"]), ok, today)
-        # stamping must not disturb the layout
         post = check_sheet(sh)
         gates["drawing"] = post["pass"]
         ok = all(gates.values())

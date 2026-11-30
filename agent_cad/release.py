@@ -6,7 +6,8 @@ fingerprints, approvals and the sign-off stamp on the sheet.
   changed part a new number instead of a new revision.
 - The fingerprint covers what the drawing says and the shape it describes: dimension
   texts and tolerances, notes, title block, required features, local roughness, sheet
-  size, and the B-rep's volume, area and extent. It leaves out the sign-off and the
+  size, and the B-rep's volume, area and extent plus a signature of its faces (so a moved
+  hole counts). It leaves out the sign-off and the
   date, so it changes only when the content does.
 - The history (release/history.json) lists each number's revisions, oldest first:
   rev, date, fingerprint, change, approved_by, approved_on. The first issue is "-",
@@ -46,6 +47,19 @@ def shape_props(shape):
                 bbox=[_r(v, 2) for v in (bb.min.X, bb.min.Y, bb.min.Z, bb.max.X, bb.max.Y, bb.max.Z)])
 
 
+def geometry_signature(shape):
+    """Hash of the B-rep's faces: type, area and centre of each one, sorted. Volume, area and
+    extent alone do not change when a hole moves inside a block; the face centres do. It is
+    part of the fingerprint, so a changed hole position needs a new revision."""
+    faces = []
+    for f in shape.faces():
+        c = f.center()
+        faces.append((str(getattr(f.geom_type, "name", f.geom_type)), _r(f.area, 2),
+                      _r(c.X, 2), _r(c.Y, 2), _r(c.Z, 2)))
+    faces.sort()
+    return hashlib.sha256(json.dumps(faces).encode()).hexdigest()[:16]
+
+
 def fingerprint(sheet, shape):
     m = sheet.meta
     tb = {k: v for k, v in m.get("title_block", {}).items() if k not in ("図番", "改訂")}
@@ -57,7 +71,7 @@ def fingerprint(sheet, shape):
         roughness=[(r["name"], r["required"]) for r in m.get("roughness_local", [])],
         roughness_general=m.get("roughness_general"), finish=m.get("finish"),
         tables=[m.get("hole_table"), m.get("bom")],
-        shape=shape_props(shape))
+        shape=shape_props(shape), faces=geometry_signature(shape))
     s = json.dumps(content, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(s.encode()).hexdigest()[:16]
 
