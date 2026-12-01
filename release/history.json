@@ -29,7 +29,7 @@
    "approved_on": null,
    "change": "指紋に形状署名を追加（図面内容は同一）",
    "date": "2026-11-30",
-   "fingerprint": "4e9a7ba1aeb364b1",
+   "fingerprint": "6068903936c467bd",
    "rev": "C"
   }
  ],
@@ -93,6 +93,16 @@
    "date": "2026-11-30",
    "fingerprint": "b9e483a19d001daf",
    "rev": "A"
+  }
+ ],
+ "AC-1301": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "b5e75d5488b609c0",
+   "rev": "-"
   }
  ],
  "AC-5101": [
@@ -329,6 +339,116 @@
    "date": "2026-11-30",
    "fingerprint": "abe0972ed0528daa",
    "rev": "A"
+  }
+ ],
+ "AC-5401": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "3beb2a85d22be74a",
+   "rev": "-"
+  }
+ ],
+ "AC-5402": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "b8399f2814376e74",
+   "rev": "-"
+  }
+ ],
+ "AC-5403": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "6c7498e89f0d7696",
+   "rev": "-"
+  }
+ ],
+ "AC-5404": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "f2e01e2c787f762d",
+   "rev": "-"
+  }
+ ],
+ "AC-5405": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "4dabcabc26700b79",
+   "rev": "-"
+  }
+ ],
+ "AC-5406": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "e18524914026b80e",
+   "rev": "-"
+  }
+ ],
+ "AC-5407": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "41778e7721611ab4",
+   "rev": "-"
+  }
+ ],
+ "AC-5408": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "4b3aae25256ae84a",
+   "rev": "-"
+  }
+ ],
+ "AC-5409": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "982e3cc6143da13e",
+   "rev": "-"
+  }
+ ],
+ "AC-5411": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "14ac7b5d64179579",
+   "rev": "-"
+  }
+ ],
+ "AC-5412": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-11-30",
+   "fingerprint": "07f39d4aa90e2a83",
+   "rev": "-"
   }
  ]
 }
