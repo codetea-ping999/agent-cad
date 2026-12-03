@@ -3,3 +3,5 @@ __pycache__/
 out/
 *.npz
 .pytest_cache/
+.venv/
+venv/
