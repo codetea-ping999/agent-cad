@@ -24,12 +24,12 @@ from agent_cad.drawing.check import check_sheet
 from agent_cad.drawing.render import to_pdf, to_dxf
 from agent_cad.drawing.sheet import Sheet, A3
 from agent_cad.drawing import tool
-from agent_cad.parts import stem, stem_drawing, bracket, bracket_drawing, housing, housing_drawing, handlebar as hb, handlebar_drawing
+from agent_cad.parts import stem, stem_drawing, bracket, bracket_drawing, housing, housing_drawing, handlebar as hb, handlebar_drawing, handlebar_family_drawing
 from agent_cad.process import forging as fg, diecast as dc, molding as mo, tube_bending as tb
 from agent_cad.verify.forging_check import verify_forging
 from agent_cad.verify.diecast_check import verify_diecast
 from agent_cad.verify.molding_check import verify_molding
-from scripts import make_stem, make_diecast, make_molding, make_handlebar
+from scripts import make_stem, make_diecast, make_molding, make_handlebar, make_handlebar_family
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY = os.path.join(ROOT, "release", "registry.json")
@@ -294,6 +294,24 @@ def g_handlebar(it, ctx):
     return dict(sheet=sh, parts=[ps], assembly=None, shape=bar, design=_design(rep), kind="製品")
 
 
+# family tool key (verify/family_check.py) -> register source of its drawing
+FAMILY_TOOL_SOURCE = {"bend_die": "bend_die", "clamp": "bend_clamp_b2", "insert": "bend_insert_b2",
+                      "clamp_straight": "bend_clamp", "insert_straight": "bend_insert",
+                      "pressure_die": "bend_pressure_die", "wiper": "bend_wiper", "mandrel": "bend_mandrel",
+                      "swage_die": "swage_die", "swage_mandrel": "swage_mandrel"}
+
+
+def g_handlebar_family(it, ctx):
+    fam = make_handlebar_family.family()
+    n = ctx["numbers"]
+    tools = {k: n.get(src, "") for k, src in FAMILY_TOOL_SOURCE.items()}
+    sh = handlebar_family_drawing.family_sheet(fam, it["number"], n.get("handlebar", ""), tools)
+    specs = make_handlebar_family.part_specs(fam)
+    shape = Compound([s_.shape for s_ in specs])
+    return dict(sheet=sh, parts=specs, assembly=f"{it['number']}_SIZES", shape=shape,
+                design=dict(pass_=bool(fam["pass_"]), failed=list(fam["failed"])), kind="製品")
+
+
 # bending / swaging tool parts: (key in tb.tool_parts, STEP name, note)
 BEND_TOOLS = {
     "bend_die": ("BEND_DIE", "溝は管外径 + 片側 {c:g} の円弧溝、曲げ半径 R{R:g} (溝中心)。クランプインサートのポケット付き。"),
@@ -363,7 +381,7 @@ SOURCES = {
     "diecast_moving": g_diecast_die("moving"), "diecast_cover": g_diecast_die("cover"), "diecast_assembly": g_diecast_assembly,
     "mould_fixed": g_mould_part("fixed"), "mould_moving": g_mould_part("moving"), "mould_slide": g_mould_part("slide"),
     "mould_assembly": g_mould_assembly,
-    "handlebar": g_handlebar, "bend_assembly": g_bend_assembly, "bend_die": g_bend_tool("bend_die"),
+    "handlebar": g_handlebar, "handlebar_family": g_handlebar_family, "bend_assembly": g_bend_assembly, "bend_die": g_bend_tool("bend_die"),
     "bend_clamp": g_bend_tool("clamp_straight"), "bend_insert": g_bend_tool("insert_straight"),
     "bend_clamp_b2": g_bend_tool("clamp"), "bend_insert_b2": g_bend_tool("insert"),
     "bend_pressure_die": g_bend_tool("pressure_die"), "bend_wiper": g_bend_tool("wiper"),
