@@ -496,9 +496,23 @@ def _manifest(out=OUT):
     return {d["number"]: d for d in json.load(open(p, encoding="utf-8"))["drawings"]}
 
 
+HOLDS = os.path.join("release", "holds.json")
+
+
+def holds(path=HOLDS):
+    """{number: hold} of the drawings on manufacturing / use hold (release/holds.json)."""
+    if not os.path.exists(path):
+        return {}
+    return json.load(open(path, encoding="utf-8"))["holds"]
+
+
 def approve(numbers, by, out=OUT):
     man = _manifest(out)
     hist = rl.History(HISTORY)
+    held = holds()
+    if any(n in held for n in numbers):
+        bad = [n for n in numbers if n in held]
+        sys.exit(f"{bad}: 製造・使用保留中 (release/holds.json)。解除条件を満たして保留を外すまで承認しない")
     for n in numbers:
         d = man[n]
         if not d["pass_"]:
@@ -535,4 +549,6 @@ if __name__ == "__main__":
         res = build(a.only, a.write_history)
         bad = [r["number"] for r in res if not r["pass_"]]
         print(f"{len(res)} drawings, {len(res) - len(bad)} pass" + (f", FAIL: {bad}" if bad else ""))
+        for n, h in holds().items():
+            print(f"HOLD {n} (since {h['since']}): {h['reason']}")
         sys.exit(1 if bad else 0)

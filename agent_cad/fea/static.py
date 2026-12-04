@@ -45,8 +45,9 @@ def mesh_shape(shape, h, curvature=12):
 def solve(mesh, material, fixed, loads):
     """fixed(xyz) -> bool mask over facet centres (3, n); loads: [(selector, force_vec_N)]
     or [(selector, force_vec_N, moment_Nmm, about_xyz)]. A force alone is spread as a
-    uniform traction over its selected facets; with a moment, the traction is
-    t = F / A + W x (x - c) so that its resultant is F and its moment about `about` is M."""
+    uniform traction over its selected facets; with a moment (zero included), the traction
+    is t = F / A + W x (x - c) so that its resultant is F and its moment about `about` is
+    exactly M, also when the loaded facets are off-centre from `about`."""
     return solve_cases(mesh, material, fixed, {"_": loads})["_"]
 
 
@@ -104,7 +105,7 @@ def _assemble(mesh, material, fixed):
         area = asm(Functional(lambda w: 1.0 + 0 * w.x[0]), sb)
         F = np.asarray(F, float)
         t = F / area
-        if M is None or not np.any(M):
+        if M is None:                      # force only: uniform traction (its moment is wherever it falls)
             @LinearForm
             def trac(v, w):
                 return v[0] * t[0] + v[1] * t[1] + v[2] * t[2]

@@ -120,3 +120,38 @@ def test_duplicate_load_case_names_are_rejected():
     from agent_cad.verify.stem_verify import LOAD_CASES
     with pytest.raises(ValueError):
         verify(stem.StemParams(), cases=(LOAD_CASES[0], LOAD_CASES[0]))
+
+
+def _resultants(ib, f, about):
+    """Resultant force and moment about `about` of an assembled load vector (the P2
+    shape functions reproduce constants and linear fields, so the sums are exact)."""
+    import numpy as np
+    comp = [np.concatenate([ib.nodal_dofs[k], ib.edge_dofs[k]]) for k in range(3)]
+    X = ib.doflocs - np.asarray(about, float)[:, None]
+    F = np.array([f[c].sum() for c in comp])
+    fx = np.zeros_like(X)
+    for k in range(3):
+        fx[k, comp[k]] = f[comp[k]]
+    M = np.cross(X.T, fx.T).sum(axis=0)
+    return F, M
+
+
+def test_traction_resultants_on_an_off_centre_face():
+    """A load with a moment (zero included) has exactly that resultant and moment about
+    the given point even when the loaded face is off-centre; a force alone is a uniform
+    traction whose moment is c x F."""
+    import numpy as np
+    from build123d import Box, Align
+    from agent_cad.fea.static import mesh_shape, _assemble
+    m = MATERIALS["A6061-T6"]
+    mesh = mesh_shape(Box(60, 20, 10, align=(Align.MIN, Align.MIN, Align.MIN)), 4.0)
+    face = lambda c: (c[2] > 10 - 1e-6) & (c[0] > 30)            # top face, x 30..60: centroid (45, 10, 10)
+    ib, K, D, rhs = _assemble(mesh, m, lambda c: c[0] < 1e-6)
+    about = (0.0, 0.0, 0.0)
+    F0 = np.array([0.0, 50.0, -200.0])
+    for M0 in (np.zeros(3), np.array([1e3, -2e3, 5e2])):
+        F, M = _resultants(ib, rhs(face, F0, M0, about), about)
+        assert np.allclose(F, F0, atol=1e-6) and np.allclose(M, M0, atol=1e-3), (F, M)
+    F, M = _resultants(ib, rhs(face, F0), about)
+    # the facets picked by centroid end on the mesh, not exactly at x = 30: within 1 %
+    assert np.allclose(F, F0, atol=1e-6) and np.allclose(M, np.cross([45.0, 10.0, 10.0], F0), rtol=0.01)

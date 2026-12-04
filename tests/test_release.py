@@ -167,3 +167,18 @@ def test_forging_drawings_use_the_modeled_hot_die_dimensions(monkeypatch):
         dimensions = [c for c in checks if c["check"].startswith("dim.")]
         assert len(dimensions) == 3
         assert all(c["pass"] for c in dimensions), dimensions
+
+
+def test_held_drawings_are_known_and_cannot_be_approved(monkeypatch):
+    """release/holds.json: the stem and its forging dies are on manufacturing / use hold
+    after the ISO load correction (PR #14); approve() refuses a held number."""
+    import pytest
+    from scripts import release as rel
+    import json
+    reg = {it["number"] for it in json.load(open("release/registry.json", encoding="utf-8"))["items"]}
+    h = rel.holds()
+    assert {"AC-1001", "AC-5101", "AC-5102", "AC-5103"} <= set(h) and set(h) <= reg
+    assert all(x["conditions"] for x in h.values())
+    monkeypatch.setattr(rel, "_manifest", lambda out=None: {n: {"pass_": True, "fingerprint": "x", "rev": "-"} for n in reg})
+    with pytest.raises(SystemExit):
+        rel.approve(["AC-1001"], "test")
