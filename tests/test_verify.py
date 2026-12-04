@@ -72,10 +72,29 @@ def test_thin_wall_fails_the_loop():
 def test_fea_on_a_coarse_mesh():
     r = verify(stem.StemParams(), fea=True, h=5.0)
     s = {x["check"]: x for x in r["rules"] if x["check"].startswith("strength.")}
-    assert len(s) == 3 and all(x["provisional_load"] for x in s.values())
-    # forward bending: stress well below yield/1.2 for the 6061 default (h=2 gives ~103 MPa)
+    assert len(s) == 5 and all(x["provisional_load"] for x in s.values())
+    # forward bending at 45 deg: well below yield/1.2 for the 6061 default (h=3 gives ~99 MPa)
     assert 60 < s["strength.forward_bending_static"]["value"] < 160
-    assert r["pass"], r["failed"]
+    # ISO stage 3 out-of-phase fatigue twists the slender body: ~180 MPa, beyond the
+    # 6061 fatigue allowable (this is what the corrected load cases revealed)
+    assert "strength.fatigue_out_of_phase" in r["failed"]
+    assert 120 < s["strength.fatigue_out_of_phase"]["value"] < 260
+
+
+def test_iso_load_cases_carry_the_fixture_lever_arms():
+    """Lateral bending acts at 230 mm from the steerer axis and the out-of-phase fatigue
+    case is a pure torque: both are moments about the bar-clamp centre, not bare forces."""
+    import math, numpy as np
+    from agent_cad.verify.stem_verify import LOAD_CASES, loads_of
+    p = stem.StemParams()
+    lc = {x.name: x for x in LOAD_CASES}
+    F, M = loads_of(p, lc["lateral_bending_static"])
+    s = 230 / math.cos(math.radians(p.angle_deg))
+    assert np.allclose(F, (0, 1000, 0)) and abs(np.linalg.norm(M) - 1000 * (s - p.length)) < 1e-6
+    F, M = loads_of(p, lc["fatigue_out_of_phase"])
+    assert np.allclose(F, 0) and abs(M[0] - 2 * 210 * 330) < 1e-6
+    F, _ = loads_of(p, lc["forward_bending_static"])
+    assert abs(math.degrees(math.atan2(F[0], -F[2])) - 45) < 1e-9 and abs(np.linalg.norm(F) - 1600) < 1e-6
 
 
 def test_cli_exit_status(tmp_path):
