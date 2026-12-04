@@ -215,7 +215,7 @@ def _off_surface(a, b, n=100, tol=1e-3):
 def _mesh_volume(shape, tol=0.02):
     try:
         v, t = shape.tessellate(tol, 0.1)
-    except AttributeError:          # a face OCCT cannot mesh: no mesh volume, the check fails
+    except (AttributeError, ValueError):  # a face OCCT cannot mesh, or an empty shape (build123d >= 0.14 raises): no mesh volume, the check fails
         return None
     if not v or not t:
         return None
