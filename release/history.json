@@ -105,6 +105,16 @@
    "rev": "-"
   }
  ],
+ "AC-1302": [
+  {
+   "approved_by": null,
+   "approved_on": null,
+   "change": "初版",
+   "date": "2026-12-04",
+   "fingerprint": "1a4a24dc8be01ca3",
+   "rev": "-"
+  }
+ ],
  "AC-5101": [
   {
    "approved_by": "Toyoharu",
@@ -446,8 +456,8 @@
    "approved_by": null,
    "approved_on": null,
    "change": "初版",
-   "date": "2026-11-30",
-   "fingerprint": "07f39d4aa90e2a83",
+   "date": "2026-12-04",
+   "fingerprint": "03601ce7f1c982d0",
    "rev": "-"
   }
  ]
