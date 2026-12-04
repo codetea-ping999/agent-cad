@@ -128,6 +128,7 @@ def test_duplicate_instances_are_each_validated(tmp_path):
 
 def test_header_keeps_only_the_file_name(tmp_path):
     from build123d import Box
+    (tmp_path / "dir").mkdir(exist_ok=True)     # on Windows the separator makes a real subfolder
     path = tmp_path / "dir\\part.step"            # a Windows-style separator in the name
     write_step([PartSpec("P", Box(5, 5, 5))], str(path))
     head = path.read_text(encoding="latin-1").split("ENDSEC;")[0]

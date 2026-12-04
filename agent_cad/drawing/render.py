@@ -8,7 +8,13 @@ from matplotlib.patches import Polygon, PathPatch
 from matplotlib.path import Path
 from .sheet import STYLES
 
-_JP_FONTS = ["IPAGothic", "IPAexGothic", "Noto Sans CJK JP", "TakaoGothic"]
+_JP_FONTS = [
+    "IPAGothic", "IPAexGothic", "Noto Sans CJK JP", "TakaoGothic",
+    # Windows 10/11 built-in Japanese fonts (BIZ UDGothic suits JIS drawings best)
+    "BIZ UDGothic", "Yu Gothic", "Meiryo", "MS Gothic",
+    # macOS built-in
+    "Hiragino Sans", "Hiragino Kaku Gothic ProN",
+]
 PT_PER_MM = 72 / 25.4
 
 
