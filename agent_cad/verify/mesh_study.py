@@ -107,20 +107,21 @@ def _verdict(summary, checked_keys):
 def stem_study(p=None, lv=None, cases=sv.LOAD_CASES, log=print):
     p = p or stem_mod.StemParams()
     lv = lv or levels(STEM_PROD)
-    body, _ = stem_mod.build(p)
-    fixed, bar = sv.body_supports(p)
+    body, fp = stem_mod.build(p)
+    model = sv.assembly_shape(p, body, fp)                  # the same ISO set-up as stem_verify
+    fixed, band, part = sv.assembly_selectors(p)
     mat = MATERIALS[p.material]
     rs = p.steerer_d / 2
     rows = []
     for h, curv in lv:
         t0 = time.time()
-        mesh = mesh_shape(body, h, curv)
+        mesh = mesh_shape(model, h, curv)
         solver = "amg" if mesh.t.shape[1] > AMG_ABOVE_TETS else "direct"
-        res = solve_cases(mesh, mat, fixed, {lc.name: [(bar, lc.force_N)] for lc in cases}, solver, fields=True)
+        res = sv.part_results(solve_cases(mesh, mat, fixed, sv.case_loads(p, cases, band), solver, fields=True), part)
         out = {}
         for name, r in res.items():
             vm, c = r.fields["vm_el"], r.fields["centroids"]
-            away = np.hypot(c[0], c[1]) > rs + AWAY_MM
+            away = (np.hypot(c[0], c[1]) > rs + AWAY_MM) & part(c)
             k = int(np.argmax(np.where(away, vm, 0)))
             out[name] = dict(max_disp_mm=r.max_disp_mm, vm_p999_MPa=r.vm_p999_MPa, vm_max_MPa=r.vm_max_MPa,
                              vm_peak_away_MPa=round(float(vm[k]), 1), at_away_mm=[round(float(x), 1) for x in c[:, k]])
