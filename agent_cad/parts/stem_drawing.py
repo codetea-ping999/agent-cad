@@ -121,8 +121,13 @@ def _reference(p):
 def _deviation(shape, ref):
     """Volume of the symmetric difference: 0 when `shape` is exactly the reference solid.
     Catches any local edit (a groove, notch, bridge, skin or pocket anywhere) that the
-    feature-by-feature probes, which explain *what* is wrong, might not each cover."""
-    return (shape - ref).volume + (ref - shape).volume
+    feature-by-feature probes, which explain *what* is wrong, might not each cover.
+    A boolean OCCT cannot evaluate (far-off shapes with near-coincident faces) fails closed:
+    the deviation is then the two volumes together, never 0."""
+    try:
+        return (shape - ref).volume + (ref - shape).volume
+    except (ValueError, RuntimeError):
+        return shape.volume + ref.volume
 
 
 def _span(c, u):
