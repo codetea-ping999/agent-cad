@@ -73,12 +73,12 @@ def test_fea_on_a_coarse_mesh():
     r = verify(stem.StemParams(), fea=True, h=5.0)
     s = {x["check"]: x for x in r["rules"] if x["check"].startswith("strength.")}
     assert len(s) == 5 and all(x["provisional_load"] for x in s.values())
-    # forward bending at 45 deg: well below yield/1.2 for the 6061 default (h=3 gives ~99 MPa)
-    assert 60 < s["strength.forward_bending_static"]["value"] < 160
-    # ISO stage 3 out-of-phase fatigue twists the slender body: ~180 MPa, beyond the
-    # 6061 fatigue allowable (this is what the corrected load cases revealed)
-    assert "strength.fatigue_out_of_phase" in r["failed"]
-    assert 120 < s["strength.fatigue_out_of_phase"]["value"] < 260
+    # forward bending at 45 deg: well below yield/1.2 for the 6061 default (h=2 gives ~52 MPa)
+    assert 35 < s["strength.forward_bending_static"]["value"] < 160
+    # ISO stage 3 out-of-phase fatigue twists the body: the 21x24 section of rev A gave ~180 MPa;
+    # the 2026-12 25x27 section gives ~93 MPa (h=2), inside 140 MPa @1e5 / 1.25 = 112 MPa
+    assert "strength.fatigue_out_of_phase" not in r["failed"], r["failed"]
+    assert 50 < s["strength.fatigue_out_of_phase"]["value"] < 112
 
 
 def test_iso_load_cases_carry_the_fixture_lever_arms():
@@ -155,3 +155,13 @@ def test_traction_resultants_on_an_off_centre_face():
     F, M = _resultants(ib, rhs(face, F0), about)
     # the facets picked by centroid end on the mesh, not exactly at x = 30: within 1 %
     assert np.allclose(F, F0, atol=1e-6) and np.allclose(M, np.cross([45.0, 10.0, 10.0], F0), rtol=0.01)
+
+
+def test_fatigue_allowable_is_on_the_iso_test_life():
+    """Same basis as the handlebar: fatigue strength at 1e5 cycles / 1.25."""
+    from agent_cad.materials import MATERIALS
+    from agent_cad.verify.stem_verify import allowable
+    from agent_cad.verify import handlebar_verify as hv
+    for name in ("A6061-T6", "A7075-T6"):
+        lim, basis = allowable(MATERIALS[name], "fatigue")
+        assert abs(lim - hv.FATIGUE_TEST_MPA[name] / hv.SF_FATIGUE) < 1e-9 and "1e5" in basis

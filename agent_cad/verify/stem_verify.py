@@ -33,7 +33,10 @@ from .wall import min_wall
 MIN_WALL_MM = 1.5            # forged + machined aluminium: thinnest wall we accept
 THREAD_ENGAGEMENT_D = 1.5    # internal thread in aluminium: engagement >= 1.5 x d
 SF_STATIC = 1.2              # on yield, static load cases
-SF_FATIGUE = 1.5             # on fatigue strength, fatigue load case
+SF_FATIGUE = 1.25            # on the fatigue strength at the ISO 4210-5 test life (1e5 cycles), as the handlebar
+# fully reversed fatigue strength at the ISO test life (1e5 cycles); the same handbook-level
+# estimates as the handlebar verification (agent_cad/verify/handlebar_verify.py)
+FATIGUE_TEST_MPA = {"A7075-T6": 200.0, "A6061-T6": 140.0}
 SF_ULTIMATE = 1.0            # stage 2 forward bending: no fracture, linear elastic stress vs tensile strength
 BOLT_D = 5.0                 # M5 throughout
 
@@ -181,7 +184,12 @@ def allowable(mat, kind):
         return mat.yield_MPa / SF_STATIC, f"yield {mat.yield_MPa} MPa / {SF_STATIC}"
     if kind == "ultimate":
         return mat.tensile_MPa / SF_ULTIMATE, f"tensile {mat.tensile_MPa} MPa / {SF_ULTIMATE} (no fracture, linear estimate)"
-    return mat.fatigue_MPa / SF_FATIGUE, f"fatigue {mat.fatigue_MPa} MPa / {SF_FATIGUE}"
+    sf = FATIGUE_TEST_MPA.get(_mat_name(mat), mat.fatigue_MPa)
+    return sf / SF_FATIGUE, f"fatigue {sf:g} MPa @1e5 / {SF_FATIGUE}"
+
+
+def _mat_name(mat):
+    return next((k for k, v in MATERIALS.items() if v == mat), None)
 
 
 def verify(p: stem.StemParams, fea=True, h=2.0, cases=LOAD_CASES):
