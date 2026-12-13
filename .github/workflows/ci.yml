@@ -15,6 +15,7 @@ jobs:
       - run: python -m scripts.make_diecast
       - run: python -m scripts.make_molding
       - run: python -m scripts.fastener_report
+      - run: python -m scripts.make_bike --no-render
       - name: Build and check drawing release
         id: release
         run: python -u -m scripts.release
