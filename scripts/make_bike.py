@@ -59,25 +59,76 @@ def rider_from(arg):
     return Rider.aist(sex, int(pct))
 
 
-def renders(A, out, rider_parts=()):
+def _panel(files, labels, path, cols):
+    """Tile renders into one image with a caption on each panel."""
+    from PIL import Image, ImageDraw, ImageFont
+    ims = [Image.open(f).convert("RGB") for f in files]
+    w, h = ims[0].size
+    rows = (len(ims) + cols - 1) // cols
+    sheet = Image.new("RGB", (w * cols, h * rows), "white")
+    try:
+        font = ImageFont.truetype("/usr/share/fonts/opentype/ipafont-gothic/ipag.ttf", max(28, h // 22))
+    except OSError:
+        font = ImageFont.load_default()
+    for i, (im, lab) in enumerate(zip(ims, labels)):
+        x, y = (i % cols) * w, (i // cols) * h
+        sheet.paste(im, (x, y))
+        ImageDraw.Draw(sheet).text((x + 30, y + 24), lab, fill="black", font=font)
+    sheet.save(path)
+    for f in files:
+        os.remove(f)
+    return path
+
+
+def renders(A, out, riders=None):
+    """riders: {posture: components} of the anatomical rider."""
     from agent_cad.bike.render import render
+    from agent_cad.bike.posture import POSTURES
     items = [(c.placed(), c.color) for c in A.components]
     files = []
-    if rider_parts:
-        withr = items + [(c.placed(), c.color) for c in rider_parts]
+    if riders:
+        def layer(parts, *names, op=1.0):
+            return [(c.placed(), c.color, op) for c in parts if c.group in tuple(f"rider_{n}" for n in names)]
+        hoods = riders["hoods"]
         for v, z in (("side_drive", 1.0), ("three_quarter", 1.0), ("front", 1.6)):
             p = f"{out}/rider_{v}.png"
-            render(withr, p, v, size=(2400, 1600), zoom=z)
+            render(items + layer(hoods, "skin"), p, v, size=(2400, 1600), zoom=z)
             files.append(p)
+        # the three layers, side by side, on the bike (zoomed on the rider)
+        bb = [c.placed().bounding_box() for c in hoods]
+        x0, x1 = min(b.min.X for b in bb), max(b.max.X for b in bb)
+        z0, z1 = min(b.min.Z for b in bb), max(b.max.Z for b in bb)
+        focus = ((x0 + x1) / 2, 0, (z0 + z1) / 2)
+        tmp = []
+        for i, (names, op) in enumerate(((("skeleton",), 1.0), (("skeleton", "muscle"), 1.0),
+                                         (("skeleton", "muscle", "skin"), None))):
+            lay = layer(hoods, *names) if op else (layer(hoods, "skeleton", "muscle") + layer(hoods, "skin", op=0.35))
+            p = f"{out}/_layer{i}.png"
+            render(items + lay, p, "side_drive", size=(1400, 1600), zoom=1.25, focus=focus)
+            tmp.append(p)
+        files.append(_panel(tmp, ["骨格", "骨格＋筋肉", "骨格＋筋肉＋皮膚（半透明）"], f"{out}/rider_layers.png", 3))
+        tmp = []
+        for nm, comps in riders.items():
+            p = f"{out}/_pose_{nm}.png"
+            render(items + layer(comps, "skin"), p, "side_drive", size=(1400, 1100), zoom=1.25)
+            tmp.append(p)
+        files.append(_panel(tmp, [POSTURES[n]["label"] for n in riders], f"{out}/rider_postures.png", 2))
+        tmp = []
+        for nm, comps in riders.items():
+            p = f"{out}/_posem_{nm}.png"
+            render(items + layer(comps, "skeleton", "muscle"), p, "side_drive", size=(1400, 1100), zoom=1.25)
+            tmp.append(p)
+        files.append(_panel(tmp, [POSTURES[n]["label"] + " 骨格＋筋肉" for n in riders],
+                            f"{out}/rider_postures_anatomy.png", 2))
     for v, z in (("side_drive", 1.0), ("three_quarter", 1.0), ("front", 2.0), ("top", 1.0)):
         p = f"{out}/bike_{v}.png"
         render(items, p, v, size=(2400, 1600), zoom=z)
         files.append(p)
-    # close-ups: cockpit and drivetrain
+    # close-ups: cockpit and drivetrain (drive side = -Y)
     k = A.skeleton
-    render(items, f"{out}/bike_detail_drivetrain.png", ((-0.35, -1, -0.25), (0, 0, 1)), size=(2000, 1400),
-           zoom=3.0, focus=((k.rear_axle.X) / 2, 30, 20))
-    render(items, f"{out}/bike_detail_cockpit.png", ((-0.8, -0.7, -0.4), (0, 0, 1)), size=(2000, 1400),
+    render(items, f"{out}/bike_detail_drivetrain.png", ((-0.35, 1, -0.25), (0, 0, 1)), size=(2000, 1400),
+           zoom=3.0, focus=((k.rear_axle.X) / 2, -30, 20))
+    render(items, f"{out}/bike_detail_cockpit.png", ((-0.8, 0.7, -0.4), (0, 0, 1)), size=(2000, 1400),
            zoom=3.2, focus=(k.head_top.X + 40, 0, k.head_top.Z + 20))
     files += [f"{out}/bike_detail_drivetrain.png", f"{out}/bike_detail_cockpit.png"]
     return files
@@ -95,10 +146,12 @@ def main(argv=None):
     r = rider_from(a.rider)
     cfg = config_for(r, steer_deg=a.steer) if r else BikeConfig(steer_deg=a.steer)
     A = build_bike(cfg)
-    rider_parts, design = [], None
+    riders, design = {}, None
     if r:
         from agent_cad.bike import ergonomics
-        rider_parts, _ = ergonomics.mannequin(A, r, cfg.design.fit.targets)
+        from agent_cad.bike.posture import POSTURES
+        for nm in POSTURES:
+            riders[nm], _ = ergonomics.rider(A, r, cfg.design.fit.targets, nm)
         design = cfg.design.report()
         print("fit:", json.dumps(design["frame"]), json.dumps(design["cockpit"]), file=sys.stderr)
     print(f"built {len(A.components)} parts, {A.mass_g() / 1000:.2f} kg ({time.time() - t0:.0f} s)", file=sys.stderr)
@@ -120,15 +173,20 @@ def main(argv=None):
             "pass": len(parts) == len(specs) and abs(v_back - v_ref) / v_ref < 1e-5}
     print(f"STEP readback: {'PASS' if xchk['pass'] else 'FAIL'} ({len(parts)} parts, {os.path.getsize(step) / 1e6:.1f} MB)",
           file=sys.stderr)
-    if rider_parts:
-        write_step([PartSpec(c.name, c.placed(), tuple(c.color), "", 1.0) for c in rider_parts],
-                   f"{a.out}/AC-2000_rider_pose.step", "AC-2000_RIDER_POSE")
-    imgs = [] if a.no_render else renders(A, a.out, rider_parts)
+    rider_steps = {}
+    for nm, comps in riders.items():
+        # one STEP per posture; part names carry the layer: rider_<skeleton|muscle|skin>_<part>
+        p = f"{a.out}/AC-2000_rider_{nm}.step"
+        write_step([PartSpec(c.name, c.placed(), tuple(c.color), "", 1.0) for c in comps], p, f"AC-2000_RIDER_{nm.upper()}")
+        rider_steps[nm] = {"file": os.path.basename(p), "parts": len(comps), "mb": round(os.path.getsize(p) / 1e6, 1)}
+    if riders:
+        print("rider STEP:", json.dumps(rider_steps), file=sys.stderr)
+    imgs = [] if a.no_render else renders(A, a.out, riders)
     k = A.skeleton
     made = sum(r["mass_g"] for r in rows if r["make"] == "内製")
     report = {"skeleton": k.report(), "parts": len(A.components), "bom_rows": len(rows),
               "mass_kg": round(A.mass_g() / 1000, 3), "made_mass_kg": round(made / 1000, 3),
-              "chain": A.chain, "seatpost": A.seatpost, "design": design, "checks": res, "step_exchange": xchk,
+              "chain": A.chain, "seatpost": A.seatpost, "design": design, "rider_steps": rider_steps, "checks": res, "step_exchange": xchk,
               "mates": [list(m) for m in A.mates], "images": imgs,
               "pass": res["pass"] and xchk["pass"]}
     json.dump(report, open(f"{a.out}/bike_report.json", "w"), ensure_ascii=False, indent=1, default=str)

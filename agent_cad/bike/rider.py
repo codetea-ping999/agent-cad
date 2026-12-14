@@ -58,6 +58,7 @@ class Rider:
     ankle_h: float = 0.0              # 0 -> ANKLE_R x stature
     mass_kg: float = 63.6
     source: str = "AIST 人体寸法DB 2003 青年男性 p50"
+    sex: str = "male"                 # selects the body-shape table (anatomy.BODY)
 
     @staticmethod
     def aist(sex: str = "male", pct: int = 50) -> "Rider":
@@ -70,7 +71,7 @@ class Rider:
         mass = d.pop("mass_kg") * k ** 3
         out = {key: v * k for key, v in d.items()}
         label = "男性" if sex == "male" else "女性"
-        return Rider(name=f"AIST2003 {label} {pct}%ile", stature=h[PCT[pct]], mass_kg=round(mass, 1),
+        return Rider(name=f"AIST2003 {label} {pct}%ile", stature=h[PCT[pct]], mass_kg=round(mass, 1), sex=sex,
                      source=f"AIST 人体寸法DB 2003 青年{label} p50 の比率を身長 p{pct} に拡縮", **out)
 
     # derived segment lengths (link model)

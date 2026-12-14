@@ -1,4 +1,4 @@
-"""Ergonomic verification on the *built* bike, and a rider mannequin for renders.
+"""Ergonomic verification on the *built* bike, and the anatomical rider for renders.
 
 The rider is posed on the assembly's actual contact points -- the saddle where it was
 placed, the hood grips on the levers as built, the pedals on the cranks -- and the joint
@@ -7,10 +7,9 @@ basis (see rider.py for the sources).
 """
 from __future__ import annotations
 import math
-from build123d import Cylinder, Sphere, Plane, Vector, Location, Box, Align
-from .core import Component, Bom
-from .rider import (Rider, FitTargets, SIT_LOCAL, hip_xy, solve_torso, arm_ik, leg_cycle, kops_offset,
-                    _ang, _v, pedal_xy, ankle_xy, knee_ik)
+from build123d import Location
+from .rider import Rider, FitTargets, SIT_LOCAL, hip_xy, solve_torso, arm_ik, leg_cycle, kops_offset, _ang, _v
+from . import posture as posture3d
 from .drivetrain import ring_z
 
 
@@ -89,72 +88,20 @@ def checks(A, r: Rider, t: FitTargets = FitTargets()):
     out.append(_rule("saddle_height_pct_leg", 100 * sp / r.trochanter_h, (93.9, 103.3),
                      "サドル–ペダル（下死点）距離 / 転子高（Holliday 2021 実測 97.1±2.2%、範囲 93.9–103.3）",
                      unit="%"))
+    # every riding posture (tops / hoods / drops / aero): range of motion and comfort, in 3D
+    prules, poses = posture3d.rules(A, r, t)
+    out += prules
     return {"rules": out, "posture": {k_: (round(v, 1) if isinstance(v, float) else v) for k_, v in p.items()
                                       if k_ in ("torso_deg", "shoulder_deg", "knee_bdc_deg", "knee_tdc_deg",
                                                 "hip_min_deg", "kops_mm")},
+            "postures": {nm: {k_: round(v, 1) for k_, v in ps.angles.items()} for nm, ps in poses.items()},
             "pass": all(o["pass"] for o in out)}
 
 
-# ------------------------------------------------------------------------------ mannequin
-SKIN = (0.86, 0.72, 0.62)
-KIT = (0.16, 0.32, 0.55)
-
-
-def _limb(a: Vector, b: Vector, r1: float, r2: float = None):
-    r2 = r2 or r1
-    d = b - a
-    L = d.length
-    seg = Plane(origin=a, z_dir=d.normalized()) * Cylinder(max(r1, r2), L, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    return seg + Location(a) * Sphere(r1) + Location(b) * Sphere(r2)
-
-
-def mannequin(A, r: Rider, t: FitTargets = FitTargets(), crank_deg=None):
-    """Simple rider of capsules posed on the built bike (for renders and a separate STEP)."""
-    p = posture(A, r, t)
-    cp = p["contact"]
-    crank_deg = A.cfg.drive.crank_deg if crank_deg is None else crank_deg
-    hipw = 0.052 * r.stature
-    shw = r.shoulder_w / 2 - 20.0
-    hip, sh = p["hip"], p["shoulder"]
-    parts = []
-
-    def add(name, shape, col):
-        c = Component(f"rider_{name}", shape, Bom("", "ライダー（参考）", False, mass_g=0.0), {}, col, group="rider")
-        parts.append(c)
-
-    for side, th in ((1, crank_deg), (-1, crank_deg + 180.0)):
-        ped = pedal_xy(cp["crank"], th)
-        an = ankle_xy(r, t, ped, th)
-        kn = knee_ik(hip, an, r.thigh, r.shank)
-        yh, yp = side * hipw, side * (cp["pedal_y"] - 8.0)
-        H = Vector(hip[0], yh, hip[1])
-        K = Vector(kn[0], (yh + yp) / 2, kn[1])
-        An = Vector(an[0], yp, an[1])
-        fa = math.radians(10.0 + 8.0 * math.sin(math.radians(th)))
-        fwd = Vector(math.cos(fa), 0, -math.sin(fa))
-        ball = Vector(ped[0], yp, ped[1]) + Vector(math.sin(fa), 0, math.cos(fa)) * t.stack_sole
-        toe = ball + fwd * r.ball_to_toe
-        heel = ball - fwd * (0.73 * r.foot)
-        nm = "r" if side > 0 else "l"
-        add(f"thigh_{nm}", _limb(H, K, 0.035 * r.stature, 0.028 * r.stature), KIT)
-        add(f"shank_{nm}", _limb(K, An, 0.025 * r.stature, 0.018 * r.stature), SKIN)
-        add(f"foot_{nm}", _limb(heel + Vector(0, 0, 25), toe + Vector(0, 0, 12), 0.016 * r.stature, 0.012 * r.stature),
-            (0.1, 0.1, 0.1))
-        add(f"ankle_{nm}", _limb(An, heel + Vector(0, 0, 25), 0.016 * r.stature), (0.1, 0.1, 0.1))
-        # arm
-        S = Vector(sh[0], side * shw, sh[1])
-        G = Vector(cp["hood"][0], side * cp["hood_y"], cp["hood"][1])
-        el = arm_ik(r, sh, cp["hood"], t.elbow)
-        E = Vector(el[0], side * (shw + cp["hood_y"]) / 2, el[1])
-        add(f"upperarm_{nm}", _limb(S, E, 0.022 * r.stature, 0.018 * r.stature), KIT)
-        add(f"forearm_{nm}", _limb(E, G, 0.017 * r.stature, 0.014 * r.stature), SKIN)
-    # torso: box from hip centre to shoulder centre
-    Hc, Sc = Vector(hip[0], 0, hip[1]), Vector(sh[0], 0, sh[1])
-    d = Sc - Hc
-    tor = Plane(origin=Hc, x_dir=Vector(-d.Z, 0, d.X).normalized(), z_dir=d.normalized()) * \
-        Box(0.12 * r.stature, 2 * shw, d.length, align=(Align.CENTER, Align.CENTER, Align.MIN))
-    add("torso", tor + Location(Hc) * Sphere(0.06 * r.stature), KIT)
-    head_c = Sc + d.normalized() * (0.09 * r.stature) + Vector(0.03 * r.stature, 0, 0.02 * r.stature)
-    add("neck", _limb(Sc, head_c, 0.03 * r.stature), SKIN)
-    add("head", Location(head_c) * Sphere(0.06 * r.stature), (0.9, 0.9, 0.92))
-    return parts, p
+# ------------------------------------------------------------------------------ anatomical rider
+def rider(A, r: Rider, t: FitTargets = FitTargets(), name: str = "hoods", layers=None, crank_deg=None):
+    """The anatomical rider (skeleton / muscle / skin layers) in posture `name`
+    (tops, hoods, drops, aero) on the built bike: (components, Pose)."""
+    from . import anatomy
+    pose = posture3d.solve(A, r, t, name, crank_deg)
+    return anatomy.components(pose, r, layers or anatomy.LAYERS), pose

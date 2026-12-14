@@ -111,7 +111,7 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
                                                  density_g_cm3=hb_mod.density(bp)),
                           {"clamp": bar_port}, (0.12, 0.12, 0.13)), "cockpit")
     hbc.loc = bar_loc
-    A.hood_points, A.levers = {}, {}
+    A.hood_points, A.levers, A.hand_points = {}, {}, {}
     for side in (1, -1):
         segs = hb_mod.path(bp, side)
         b2 = [s for s in segs if s.name == "B2"][0]
@@ -139,6 +139,14 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
                         {}, (0.15, 0.15, 0.16)), "cockpit")
         t_h, up_h = fittings._hood_axes(tang)
         A.hood_points[nm] = pw.position + t_h * 25.0 + up_h * 38.0
+        # hand positions of the other postures (centre of the grip = on the bar axis)
+        l0 = [s for s in segs if s.name == "L0"][0]
+        l3 = [s for s in segs if s.name == "L3"][0]
+        q_tops, tg_tops = l0.point(min(l0.length - 5.0, bp.clamp_zone_w / 2 + 40.0))
+        q_drop, tg_drop = l3.point(25.0)
+        A.hand_points.setdefault("tops", {})[nm] = ((bar_loc * Location(Vector(*q_tops))).position, Vector(*tg_tops))
+        A.hand_points.setdefault("drops", {})[nm] = ((bar_loc * Location(Vector(*q_drop))).position, Vector(*tg_drop))
+        A.hand_points.setdefault("hoods", {})[nm] = (A.hood_points[nm], t_h)
         # lever reach as built: drop centreline -> blade rear face, horizontal, at the drop's mid height
         a, b = top, tip.position
         zm = drop_mid.position.Z
@@ -214,7 +222,43 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
                          Bom("AC-2110", "シートクランプ", True, "A6061-T6", "機械加工＋アルマイト",
                              "31.8 / M5", density_g_cm3=2.7), {}, (0.1, 0.1, 0.11)), "seat")
     sc.loc = Location(Plane(origin=k.seat_top - s * 14, x_dir=Vector(s.Z, 0, -s.X), z_dir=s))
+    _to_right_hand_drive(A)
     return A
+
+
+def _to_right_hand_drive(A):
+    """Mirror the assembly through the bike's mid plane (XZ).
+
+    The parts are built with the drivetrain at +Y. With X forward and Z up, +Y is the
+    rider's LEFT, so as built the chain was on the left and the rotors on the right: a
+    mirror image of a real bike. Each distinct shape is mirrored once and every location is
+    conjugated by the mirror (M L M is a proper rigid motion), so shared shapes stay shared
+    and the STEP keeps its instances. After this the drivetrain is on the rider's right (-Y)
+    and the disc rotors on the left (+Y), as on road bikes."""
+    from build123d import mirror, Plane, Location
+    from OCP.gp import gp_Trsf, gp_Ax2, gp_Pnt, gp_Dir
+    from OCP.TopLoc import TopLoc_Location
+    M = gp_Trsf()
+    M.SetMirror(gp_Ax2(gp_Pnt(0, 0, 0), gp_Dir(0, 1, 0)))
+    done = []                                   # (original, mirrored): shared B-rep stays shared
+    for c in A.components:
+        for orig, mir in done:
+            if orig.wrapped.IsSame(c.shape.wrapped):
+                break
+        else:
+            orig, mir = c.shape, mirror(c.shape, Plane.XZ)
+            done.append((orig, mir))
+        c.shape = mir
+        T = c.loc.wrapped.Transformation()
+        c.loc = Location(TopLoc_Location(M.Multiplied(T).Multiplied(M)))
+    from build123d import Vector as V_
+    for k_, v in list(getattr(A, "hood_points", {}).items()):
+        A.hood_points[k_] = V_(v.X, -v.Y, v.Z)
+    for post, sides in getattr(A, "hand_points", {}).items():
+        for k_, (p_, t_) in list(sides.items()):
+            sides[k_] = (V_(p_.X, -p_.Y, p_.Z), V_(t_.X, -t_.Y, t_.Z))
+    # rider side names follow the rider: the "right" lever/pedal are now on -Y
+    A.mirrored = True
 
 
 def _steer_about_axis(k, deg) -> Location:

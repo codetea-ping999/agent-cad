@@ -120,3 +120,53 @@ def test_ergonomics_on_built_bike(bike):
     assert er["ergo.torso"]["value"] == pytest.approx(45.0, abs=0.5)
     assert abs(er["ergo.kops"]["value"]) < 1.0
     assert res["pass"]
+
+
+# ------------------------------------------------------------------ handedness, postures, anatomy
+def test_drivetrain_on_riders_right(bike):
+    """X forward, Z up: the rider's right is -Y. Chain and cranks right, disc rotors left."""
+    def ys(key):
+        return [c.placed().bounding_box().center().Y for c in bike.components if key in c.name]
+    assert ys("chainring_") and max(ys("chainring_")) < 0
+    assert max(ys("crank_right")) < 0 < min(ys("crank_left"))
+    assert max(ys("pedal_right")) < 0 < min(ys("pedal_left"))
+    assert ys("rotor") and min(ys("rotor")) > 0
+    assert bike.hand_points["hoods"]["right"][0].Y < 0
+
+
+from agent_cad.bike import posture as posture3d
+
+
+def test_postures_order_and_range_of_motion(bike):
+    r, t = bike.cfg.rider, bike.cfg.design.fit.targets
+    rules, poses = posture3d.rules(bike, r, t)
+    assert all(x["pass"] for x in rules), [x for x in rules if not x["pass"]]
+    tor = {n: p.angles["torso_deg"] for n, p in poses.items()}
+    assert tor["aero"] < tor["drops"] < tor["hoods"] < tor["tops"]
+    assert poses["hoods"].angles["torso_deg"] == pytest.approx(45.0, abs=1.0)
+    assert poses["aero"].angles["forearm_slope_deg"] < 15.0
+    for p in poses.values():
+        assert p.joints["knee_right"].Y < 0 < p.joints["knee_left"].Y
+        assert p.angles["hip_flex_max_deg"] <= posture3d.ROM["hip_flex"]
+
+
+def test_anatomy_layers(bike):
+    from agent_cad.bike import anatomy
+    r = bike.cfg.rider
+    pose = posture3d.solve(bike, r, bike.cfg.design.fit.targets, "hoods")
+    parts = anatomy.Anatomy(pose, r).build()
+    n = {L: sum(len(s.solids()) for _, s, _ in items) for L, items in parts.items()}
+    assert n["skeleton"] >= 150 and n["muscle"] >= 50 and n["skin"] >= 15
+    for items in parts.values():
+        for name, s, _ in items:
+            assert s.is_valid, name
+    # the sit bones are on the saddle: ischial tuberosities at the sit point, +-0.034 x stature apart
+    from build123d import Vector
+    pel = [s for nm, s, _ in parts["skeleton"] if nm == "pelvis"][0]
+    sit = pose.joints["sit"]
+    for side in (-1, 1):
+        p = Vector(sit.X, side * 0.034 * r.stature, sit.Z)
+        assert min(sld.distance_to(p) for sld in pel.solids()) < 10.0
+    # the skin layer's volume matches the rider's mass (whole-body density 1.06 g/cm3) within 20 %
+    v = anatomy.check_volume(pose, r)
+    assert v["mass_from_volume_kg"] == pytest.approx(r.mass_kg, rel=0.20), v
