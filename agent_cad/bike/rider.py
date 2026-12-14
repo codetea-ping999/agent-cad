@@ -138,7 +138,7 @@ class FitTargets:
     stack_sole: float = 22.0          # pedal spindle -> plantar foot surface (pedal 6 + cleat 8 + sole 8)
     crank_pct_leg: float = 0.20       # Martin & Spirduso 2001: 20 % of leg (trochanter height)
     cranks: tuple = (160.0, 165.0, 170.0, 172.5, 175.0)
-    bar_widths: tuple = (380.0, 400.0, 420.0, 440.0)    # AC-1302 family (shared tools)
+    bar_widths: tuple = (360.0, 380.0, 400.0, 420.0, 440.0)    # AC-1302 family (shared tools; 360 added 2026-12-14)
     lever_reach_k: float = 0.42       # finger reach from the drop to the blade <= k x hand length
 
 
@@ -386,6 +386,9 @@ class Design:
 
 
 WHEEL_650B = 584.0
+# narrow bars have short tops: the swaged taper and butt must end before the shoulder bend,
+# so the full-diameter clamp zone shrinks (AC-1302 family: 380 -> 100, 360 -> 80, only a stem fits)
+BAR_CLAMP_ZONE = {360.0: 80.0, 380.0: 100.0}
 
 
 def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=None, bar=None, std=None,
@@ -424,7 +427,8 @@ def _design(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range)
     from ..parts.handlebar import HandlebarParams
     stem = stem or StemParams()
     fit = solve_fit(r, t)
-    bar = replace(bar or HandlebarParams(), width=fit.bar_width)
+    bar = replace(bar or HandlebarParams(), width=fit.bar_width,
+                  clamp_zone_w=BAR_CLAMP_ZONE.get(fit.bar_width, 110.0))
     notes = []
     # ---- seat: rail clamp under the sit point; seat angle puts the post axis post_setback ahead
     clamp = (fit.sit[0] - SIT_LOCAL[0], fit.sit[1] - SIT_LOCAL[1])
