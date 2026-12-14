@@ -14,18 +14,19 @@ def fam():
 
 def test_every_size_passes_and_the_tools_are_shared(fam):
     assert fam["pass_"], fam["failed"]
-    assert [round(s["params"]["width"]) for s in fam["sizes"].values()] == [380, 400, 420, 440]
+    assert [round(s["params"]["width"]) for s in fam["sizes"].values()] == [360, 380, 400, 420, 440]
     assert all(t["shared"] for t in fam["tools"])
     masses = [s["mass_g"] for s in fam["sizes"].values()]
-    assert masses == sorted(masses) and 255 < masses[0] and masses[-1] < 295
+    assert masses == sorted(masses) and 250 < masses[0] and masses[-1] < 295
 
 
 def test_reference_size_is_the_default_bar():
     assert hf.SIZES[hf.REFERENCE] == hb.HandlebarParams()
 
 
-def test_380_needs_the_shorter_clamp_zone():
-    p = dataclasses.replace(hf.SIZES["drop380"], clamp_zone_w=110.0)
+@pytest.mark.parametrize("name, too_long", [("drop380", 110.0), ("drop360", 100.0)])
+def test_narrow_bars_need_the_shorter_clamp_zone(name, too_long):
+    p = dataclasses.replace(hf.SIZES[name], clamp_zone_w=too_long)
     bad = [r["check"] for r in hb.checks(p)["rules"] if not r["pass"]]
     assert bad == ["geometry.tops_hold_butting"]
 
@@ -75,9 +76,9 @@ def test_family_drawing_passes_and_its_tables_enter_the_fingerprint(fam):
     sh = hfd.family_sheet(fam, "AC-1302", "AC-1301", nums)
     chk = check_sheet(sh)
     assert chk["pass"], [c for c in chk["checks"] if not c["pass"]]
-    assert len(sh.meta["size_table"]) == 4 and sh.meta["tool_table"][0][0] == "AC-5402"
+    assert len(sh.meta["size_table"]) == 5 and sh.meta["tool_table"][0][0] == "AC-5402"
     names = {d["name"] for d in sh.meta["dims"]}
-    assert {"drop380.width", "drop440.width", "drop380.clamp_zone"} <= names
+    assert {"drop380.width", "drop440.width", "drop380.clamp_zone", "drop360.clamp_zone"} <= names
     shape = fam["sizes"]["drop440"]["bar"]
     fp = rl.fingerprint(sh, shape)
     sh.meta["cnc_table"][0][4] = "92 (90)"

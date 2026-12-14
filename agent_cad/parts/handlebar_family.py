@@ -10,9 +10,11 @@ die are then the same parts for every size; verify/family_check.py proves that o
 B-rep of each tool, not on the parameters. The swaging mandrel is made long enough for
 the widest bar (TubeProcessParams.swage_mandrel_len).
 
-The 380 bar is too short in the tops for the 110 mm clamp zone plus the swaged taper and
-the butt before the shoulder bend, so its clamp zone is 100 mm. That is a swaging stroke
-on the machine (where the taper starts), not a tool.
+The 380 and 360 bars are too short in the tops for the 110 mm clamp zone plus the swaged
+taper and the butt before the shoulder bend, so their clamp zones are 100 and 80 mm. That
+is a swaging stroke on the machine (where the taper starts), not a tool. The 360 (for
+small riders, e.g. a 5th-percentile Japanese woman) leaves 20 mm per side beside a 40 mm
+stem: room for a light or computer mount, not for clip-on bars.
 
 Reach and drop are fixed by the tools: the hood straight L1 is already 0 at reach 80 with
 R40 shoulder and hood bends, so a shorter ("compact") reach needs a smaller bend radius,
@@ -30,7 +32,7 @@ BASE = hb.HandlebarParams()
 REFERENCE = "drop420"                      # the size drawn in detail on AC-1301
 
 # width -> (clamp zone, mass target); everything else from BASE
-_SIZES = {380: (100.0, 275.0), 400: (110.0, 280.0), 420: (110.0, 285.0), 440: (110.0, 290.0)}
+_SIZES = {360: (80.0, 270.0), 380: (100.0, 275.0), 400: (110.0, 280.0), 420: (110.0, 285.0), 440: (110.0, 290.0)}
 SIZES = {f"drop{w}": replace(BASE, width=float(w), clamp_zone_w=cz, mass_target_g=m) for w, (cz, m) in _SIZES.items()}
 PART_NO = {name: f"AC-1302-{int(p.width)}" for name, p in SIZES.items()}
 
