@@ -31,10 +31,27 @@ class BikeConfig:
     bar_roll_deg: float = 0.0          # bar rotated about its axis (+ = drops' ends up)
     seatpost_len: float = 350.0
     seatpost_setback: float = 20.0
+    std: object = ROAD_DISC            # RoadStandards (wheel size and crank length can follow the rider)
+    rider: object = None               # rider.Rider the bike was designed for
+    design: object = None              # rider.Design: the fit and the frame solved from it
+    lever_reach: float = 40.0          # drop centreline -> brake blade rear face at mid drop, mm (reach screw 30-45)
+
+
+def config_for(r=None, targets=None, **kw) -> BikeConfig:
+    """BikeConfig designed around rider r (default: AIST 2003 male 50th percentile)."""
+    from .rider import Rider, FitTargets, design as solve_design
+    r = r or Rider.aist("male", 50)
+    t = targets or FitTargets()
+    d = solve_design(r, t)
+    std = replace(d.std, drive=replace(d.std.drive, crank_l=d.crank))
+    # finger span = reach + bar radius 11.9 + blade 14 must stay within the hand's reach (4 mm spare)
+    reach = max(30.0, min(45.0, d.fit.lever_reach_max - 11.9 - 14.0 - 4.0))
+    return BikeConfig(geometry=d.geometry, bar=d.bar, std=std, rider=r, design=d,
+                      seatpost_setback=d.post_setback, lever_reach=reach, **kw)
 
 
 def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
-    std = ROAD_DISC
+    std = cfg.std
     g = replace(cfg.geometry, stem_length=cfg.stem.length, stem_angle=cfg.stem.angle_deg)
     k = solve(g, std)
     A = Assembly("AC-2000_ROAD_BIKE")
@@ -94,16 +111,39 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
                                                  density_g_cm3=hb_mod.density(bp)),
                           {"clamp": bar_port}, (0.12, 0.12, 0.13)), "cockpit")
     hbc.loc = bar_loc
+    A.hood_points, A.levers = {}, {}
     for side in (1, -1):
         segs = hb_mod.path(bp, side)
         b2 = [s for s in segs if s.name == "B2"][0]
+        l2 = [s for s in segs if s.name == "L2"][0]
         p_, t_ = b2.point(8.0)
         pw = bar_loc * Location(Vector(*p_))
         tw = bar_loc * Location(Vector(*p_) + Vector(*t_))
-        lv = fittings.lever(pw.position, tw.position - pw.position, side)
-        A.add(Component("lever_right" if side > 0 else "lever_left", lv,
+        tang = tw.position - pw.position
+        nm = "right" if side > 0 else "left"
+        lv = fittings.lever(pw.position, tang, side)
+        A.add(Component(f"lever_{nm}", lv,
                         Bom("", "STIレバー（油圧ディスク・12速）", False, standard="23.8 bar / hydraulic", mass_g=280.0),
                         {}, (0.1, 0.1, 0.11)), "cockpit")
+        # brake blade: from the hood pivot to a tip lever_reach (+ half blade) ahead of the drop
+        q_end, _ = l2.point(l2.length)
+        drop_mid = bar_loc * Location(Vector(*l2.point(l2.length / 2)[0]))
+        top = fittings.blade_top(pw.position, tang)
+        # blade line: hood pivot -> lever_reach (+ half blade) ahead of the drop at its mid height
+        m = drop_mid.position + Vector(cfg.lever_reach + 7.0, 0, 0)
+        z_tip = (bar_loc * Location(Vector(*q_end))).position.Z - 20.0
+        f = (z_tip - top.Z) / (m.Z - top.Z)
+        tip = Location(Vector(top.X + f * (m.X - top.X), m.Y, z_tip))
+        A.add(Component(f"brake_blade_{nm}", fittings.lever_blade(top, tip.position, pw.position.Y),
+                        Bom("", "STIレバー ブレーキブレード", False, standard="(レバーに含む)", mass_g=0.0),
+                        {}, (0.15, 0.15, 0.16)), "cockpit")
+        t_h, up_h = fittings._hood_axes(tang)
+        A.hood_points[nm] = pw.position + t_h * 25.0 + up_h * 38.0
+        # lever reach as built: drop centreline -> blade rear face, horizontal, at the drop's mid height
+        a, b = top, tip.position
+        zm = drop_mid.position.Z
+        xb = a.X + (zm - a.Z) / (b.Z - a.Z) * (b.X - a.X)
+        A.levers[nm] = {"reach_mm": round(xb - 7.0 - drop_mid.position.X, 1)}
     # ---------------------------------------------------------------- wheels
     for which, parent, port in (("front", "fork", "front_axle"), ("rear", "frame", "rear_axle")):
         for c in wheels.build(k, which):
@@ -133,14 +173,26 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
                         {}, (0.1, 0.1, 0.11)), "brakes")
     # ---------------------------------------------------------------- seat
     s = k.s
-    clamp_pt = k.saddle_top - s * 0 - Vector(0, 0, 42)       # rail-clamp centre ~42 mm under the saddle top
-    post_axis_pt = clamp_pt + Vector(cfg.seatpost_setback, 0, 0)  # post axis passes setback ahead of the clamp
-    # project onto the seat-tube axis line: the post is coaxial with the seat tube
-    t_ = post_axis_pt.dot(s)
+    xdir = Vector(s.Z, 0, -s.X)                              # perpendicular to the seat tube, forward
+    if cfg.design is not None:
+        # the fit fixes the saddle: rail-clamp point = saddle frame origin; post coaxial below it
+        C = Vector(cfg.design.clamp[0], 0, cfg.design.clamp[1])
+        t_ = (C + Vector(0, 0, 4)).dot(s) - 10.0
+        sad_origin = C
+    else:
+        clamp_pt = k.saddle_top - Vector(0, 0, 42)          # rail-clamp centre ~42 mm under the saddle top
+        t_ = (clamp_pt + Vector(cfg.seatpost_setback, 0, 0)).dot(s)
+        sad_origin = None
     head = s * t_
-    pst = fittings.seatpost(k, cfg.seatpost_len, cfg.seatpost_setback)
-    post_loc = Location(Plane(origin=head, x_dir=Vector(s.Z, 0, -s.X), z_dir=s))
-    pc = A.add(Component("seatpost", pst, Bom("AC-2701", "シートポスト Ø27.2 2ボルト", True, "A6061-T6",
+    post_len = cfg.seatpost_len
+    if cfg.design is not None:
+        # longest standard post whose end stays inside the seat tube's reamed bore (220 mm)
+        room = t_ - (k.g.seat_tube_c_top - 215.0)
+        post_len = max([L for L in (250.0, 300.0, 350.0, 400.0) if L <= room] or [250.0])
+    pst = fittings.seatpost(k, post_len, cfg.seatpost_setback)
+    post_loc = Location(Plane(origin=head, x_dir=xdir, z_dir=s))
+    pc = A.add(Component("seatpost", pst, Bom("AC-2701", f"シートポスト Ø27.2 2ボルト 後退{cfg.seatpost_setback:g}",
+                                               True, "A6061-T6",
                                                "引抜管（バテッド）＋ヘッド鍛造・機械加工", "27.2",
                                                density_g_cm3=2.7), {"post": Port(Location(), "seatpost",
                                                                                  std.seatpost.d)}, (0.1, 0.1, 0.11)),
@@ -148,13 +200,16 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
     if not compatible(pc.ports["post"], fr.ports["seat_top"]):
         raise MateError("seat post does not fit the seat tube")
     pc.loc = post_loc
-    A.seatpost = {"insertion": round(k.g.seat_tube_c_top - (t_ - cfg.seatpost_len), 1),
+    A.seatpost = {"length": post_len, "insertion": round(k.g.seat_tube_c_top - (t_ - post_len), 1),
                   "min_insertion": std.seatpost.min_insert,
-                  "bottom_above_bore_end": round((t_ - cfg.seatpost_len) - (k.g.seat_tube_c_top - 220), 1)}
-    sad_origin = post_loc * Location((-cfg.seatpost_setback, 0, 10))
+                  "bottom_above_bore_end": round((t_ - post_len) - (k.g.seat_tube_c_top - 220), 1)}
+    if sad_origin is None:
+        sad_origin = (post_loc * Location((-cfg.seatpost_setback, 0, 10))).position - Vector(0, 0, 4)
+    cradle = (post_loc * Location((-cfg.seatpost_setback, 0, 10))).position - Vector(0, 0, 4)
+    A.seatpost["rail_offset"] = round((sad_origin - cradle).dot(xdir), 1)     # saddle ahead of the post cradle
     A.add(Component("saddle", fittings.saddle(), Bom("", "サドル（7 mm レール）", False, standard="7 mm rails",
                                                    mass_g=230.0), {}, (0.12, 0.12, 0.12)), "seat")
-    A["saddle"].loc = Location(Plane(origin=sad_origin.position - Vector(0, 0, 4), x_dir=(1, 0, 0), z_dir=(0, 0, 1)))
+    A["saddle"].loc = Location(Plane(origin=sad_origin, x_dir=(1, 0, 0), z_dir=(0, 0, 1)))
     sc = A.add(Component("seat_clamp", fittings.seat_clamp(k, cfg.frame.st_od),
                          Bom("AC-2110", "シートクランプ", True, "A6061-T6", "機械加工＋アルマイト",
                              "31.8 / M5", density_g_cm3=2.7), {}, (0.1, 0.1, 0.11)), "seat")

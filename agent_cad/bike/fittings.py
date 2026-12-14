@@ -32,17 +32,36 @@ def caliper(mount_world: Location, axle_world: Vector, rotor_y: float, rotor_r: 
 
 
 def lever(bar_pt: Vector, tangent: Vector, side: int):
-    """Road shift/brake lever envelope on the hood: clamp band on the bar, hood body forward
-    of it, blade hanging down in front of the drop."""
-    t = Vector(tangent.X, 0, tangent.Z).normalized() if abs(tangent.Y) < 0.99 else Vector(1, 0, 0)
-    up = Vector(-t.Z, 0, t.X) if t.X >= 0 else Vector(t.Z, 0, -t.X)
+    """Road shift/brake lever body on the hood: clamp band on the bar and the hood forward of
+    it. The blade is a separate part (lever_blade) so its gap to the bar is checked."""
+    t, up = _hood_axes(tangent)
     org = bar_pt + up * 13.0
     pl = Plane(origin=org, x_dir=t, z_dir=up)
     hood = pl * Pos(30, 0, 8) * Box(64, 28, 34, align=CC)
     band = Plane(origin=bar_pt, z_dir=Vector(0, 1, 0)) * (Cylinder(14.5, 16, align=CC) - Cylinder(11.95, 20, align=CC))
-    blade_top = org + t * 58 + up * 2
-    blade = Plane(origin=blade_top, x_dir=t, z_dir=-up) * Rot(0, -12, 0) * Box(14, 20, 112, align=C3)
-    return hood + blade + band
+    return hood + band
+
+
+def _hood_axes(tangent: Vector):
+    t = Vector(tangent.X, 0, tangent.Z).normalized() if abs(tangent.Y) < 0.99 else Vector(1, 0, 0)
+    up = Vector(-t.Z, 0, t.X) if t.X >= 0 else Vector(t.Z, 0, -t.X)
+    return t, up
+
+
+def blade_top(bar_pt: Vector, tangent: Vector) -> Vector:
+    """Pivot end of the brake blade: the front underside of the hood."""
+    t, up = _hood_axes(tangent)
+    return bar_pt + t * 58.0 + up * 2.0
+
+
+def lever_blade(top: Vector, bottom: Vector, y: float):
+    """Brake blade 14 (fore-aft) x 20 (across) from the hood pivot `top` to its tip `bottom`
+    (both on the blade's centre line, side view)."""
+    d = Vector(bottom.X - top.X, 0, bottom.Z - top.Z)
+    L = d.length
+    x = Vector(d.Z, 0, -d.X).normalized()          # fore-aft across the blade
+    pl = Plane(origin=Vector(top.X, y, top.Z), x_dir=x, z_dir=d.normalized())
+    return pl * Box(14, 20, L, align=C3)
 
 
 def seatpost(k, length=350.0, setback=20.0):

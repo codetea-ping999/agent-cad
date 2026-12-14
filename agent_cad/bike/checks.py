@@ -20,7 +20,7 @@ JOINED = [
     ("fork", "upper_bearing"), ("fork", "top_cover"), ("fork", "spacer"), ("fork", "stem_*"), ("fork", "top_cap"),
     ("fork", "front_hub"), ("fork", "front_thru_axle"), ("fork", "caliper_front"), ("crown_race", "lower_bearing"),
     ("upper_bearing", "top_cover"), ("top_cover", "spacer"), ("spacer", "stem_*"), ("stem_*", "top_cap"),
-    ("stem_body", "stem_faceplate"), ("stem_*", "handlebar"), ("handlebar", "lever_*"),
+    ("stem_body", "stem_faceplate"), ("stem_*", "handlebar"), ("handlebar", "lever_*"), ("lever_*", "brake_blade_*"),
     ("*_hub", "*_thru_axle"), ("*_hub", "*_rotor"), ("*_hub", "*_spoke_*"), ("*_rim", "*_spoke_*"),
     ("*_rim", "*_tyre"), ("rear_hub", "cog_*"), ("rear_thru_axle", "rd_hanger"), ("cog_*", "cog_*"),
     ("crank_*", "crank_spindle"), ("crank_*", "bb_cup_*"), ("crank_spindle", "bb_cup_*"), ("crank_right", "chainring_*"),
@@ -96,6 +96,7 @@ def clearances(A):
         ("caliper_spokes_front", "caliper_front", "front_spoke_*", 2.0, "前キャリパーとスポーク ≥ 2 mm"),
         ("chain_chainstay", "chain_*", "frame", 1.0, "チェーンとチェーンステー ≥ 1 mm"),
         ("cog_spokes", "cog_30", "rear_spoke_*", 1.5, "ロー側スプロケットとスポーク ≥ 1.5 mm"),
+        ("blade_bar", "brake_blade_*", "handlebar", 10.0, "ブレーキレバーとハンドル（下ハンドル）≥ 10 mm（握れる隙間）"),
     ]
     placed = {c.name: c.placed() for c in A.components}
     out = []
@@ -143,9 +144,17 @@ def fit_checks(A):
     return out
 
 
-def run(A, steer_check=True):
-    res = {"interference": interference(A), "clearances": clearances(A), "fit": fit_checks(A)}
-    ok = res["interference"]["pass"] and all(c["pass"] for c in res["clearances"]) and \
-        all(c["pass"] for c in res["fit"])
+def run(A, steer_check=True, geometry_only=False):
+    res = {"fit": fit_checks(A)}
+    if not geometry_only:
+        res["interference"] = interference(A)
+        res["clearances"] = clearances(A)
+    ok = all(c["pass"] for c in res["fit"])
+    if not geometry_only:
+        ok = ok and res["interference"]["pass"] and all(c["pass"] for c in res["clearances"])
+    if getattr(A.cfg, "rider", None) is not None:
+        from . import ergonomics
+        res["ergonomics"] = ergonomics.checks(A, A.cfg.rider, A.cfg.design.fit.targets)
+        ok = ok and res["ergonomics"]["pass"]
     res["pass"] = ok
     return res

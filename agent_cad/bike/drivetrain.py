@@ -88,9 +88,9 @@ def crankset(k, st: DriveState):
         c = Component(name, shape, bom, dict(port), col, group="drivetrain")
         comps.append(c)
 
-    add("crank_right", right, Bom("AC-2501", "クランク 右（スパイダー一体）172.5", True, "A6061-T6",
+    add("crank_right", right, Bom("AC-2501", f"クランク 右（スパイダー一体）{d.crank_l:g}", True, "A6061-T6",
                                   "熱間型鍛造＋機械加工＋T6", "24 mm spindle / 4-arm 110 BCD", density_g_cm3=2.7), DARK)
-    add("crank_left", left, Bom("AC-2501", "クランク 左 172.5", True, "A6061-T6", "熱間型鍛造＋機械加工＋T6",
+    add("crank_left", left, Bom("AC-2501", f"クランク 左 {d.crank_l:g}", True, "A6061-T6", "熱間型鍛造＋機械加工＋T6",
                                 "24 mm spindle", density_g_cm3=2.7), DARK)
     add("crank_spindle", spindle, Bom("", "クランク軸 24 mm（右クランク圧入）", False, "SCM435",
                                       standard="24 mm", density_g_cm3=7.85), STEEL)

@@ -2,9 +2,12 @@
 
     python -m scripts.make_bike                  # -> out/bike/
     python -m scripts.make_bike --no-render --steer 30
+    python -m scripts.make_bike --rider female:50       # AIST 2003 female, stature 50th percentile
+    python -m scripts.make_bike --rider custom.json     # Rider fields (mm) as JSON
+    python -m scripts.make_bike --rider none            # the earlier fixed-geometry bike
 """
 import argparse, csv, json, os, sys, time
-from agent_cad.bike.assembly import build_bike, BikeConfig
+from agent_cad.bike.assembly import build_bike, BikeConfig, config_for
 from agent_cad.bike import checks
 from agent_cad.step_io import write_step, read_step, PartSpec
 
@@ -46,10 +49,26 @@ def write_bom(A, out):
     return rows
 
 
-def renders(A, out):
+def rider_from(arg):
+    from agent_cad.bike.rider import Rider
+    if arg in (None, "", "none"):
+        return None
+    if arg.endswith(".json"):
+        return Rider(**json.load(open(arg, encoding="utf-8")))
+    sex, pct = arg.split(":")
+    return Rider.aist(sex, int(pct))
+
+
+def renders(A, out, rider_parts=()):
     from agent_cad.bike.render import render
     items = [(c.placed(), c.color) for c in A.components]
     files = []
+    if rider_parts:
+        withr = items + [(c.placed(), c.color) for c in rider_parts]
+        for v, z in (("side_drive", 1.0), ("three_quarter", 1.0), ("front", 1.6)):
+            p = f"{out}/rider_{v}.png"
+            render(withr, p, v, size=(2400, 1600), zoom=z)
+            files.append(p)
     for v, z in (("side_drive", 1.0), ("three_quarter", 1.0), ("front", 2.0), ("top", 1.0)):
         p = f"{out}/bike_{v}.png"
         render(items, p, v, size=(2400, 1600), zoom=z)
@@ -69,11 +88,19 @@ def main(argv=None):
     ap.add_argument("--out", default="out/bike")
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--steer", type=float, default=0.0)
+    ap.add_argument("--rider", default="male:50", help="sex:pct (AIST 2003), a JSON file, or none")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     t0 = time.time()
-    cfg = BikeConfig(steer_deg=a.steer)
+    r = rider_from(a.rider)
+    cfg = config_for(r, steer_deg=a.steer) if r else BikeConfig(steer_deg=a.steer)
     A = build_bike(cfg)
+    rider_parts, design = [], None
+    if r:
+        from agent_cad.bike import ergonomics
+        rider_parts, _ = ergonomics.mannequin(A, r, cfg.design.fit.targets)
+        design = cfg.design.report()
+        print("fit:", json.dumps(design["frame"]), json.dumps(design["cockpit"]), file=sys.stderr)
     print(f"built {len(A.components)} parts, {A.mass_g() / 1000:.2f} kg ({time.time() - t0:.0f} s)", file=sys.stderr)
     res = checks.run(A)
     print(f"checks: {'PASS' if res['pass'] else 'FAIL'} ({time.time() - t0:.0f} s)", file=sys.stderr)
@@ -93,12 +120,15 @@ def main(argv=None):
             "pass": len(parts) == len(specs) and abs(v_back - v_ref) / v_ref < 1e-5}
     print(f"STEP readback: {'PASS' if xchk['pass'] else 'FAIL'} ({len(parts)} parts, {os.path.getsize(step) / 1e6:.1f} MB)",
           file=sys.stderr)
-    imgs = [] if a.no_render else renders(A, a.out)
+    if rider_parts:
+        write_step([PartSpec(c.name, c.placed(), tuple(c.color), "", 1.0) for c in rider_parts],
+                   f"{a.out}/AC-2000_rider_pose.step", "AC-2000_RIDER_POSE")
+    imgs = [] if a.no_render else renders(A, a.out, rider_parts)
     k = A.skeleton
     made = sum(r["mass_g"] for r in rows if r["make"] == "内製")
     report = {"skeleton": k.report(), "parts": len(A.components), "bom_rows": len(rows),
               "mass_kg": round(A.mass_g() / 1000, 3), "made_mass_kg": round(made / 1000, 3),
-              "chain": A.chain, "seatpost": A.seatpost, "checks": res, "step_exchange": xchk,
+              "chain": A.chain, "seatpost": A.seatpost, "design": design, "checks": res, "step_exchange": xchk,
               "mates": [list(m) for m in A.mates], "images": imgs,
               "pass": res["pass"] and xchk["pass"]}
     json.dump(report, open(f"{a.out}/bike_report.json", "w"), ensure_ascii=False, indent=1, default=str)
