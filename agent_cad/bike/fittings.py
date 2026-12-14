@@ -5,7 +5,7 @@ Purchased parts (calipers, levers, saddle) are envelopes with the correct mounti
 interface only.
 """
 from __future__ import annotations
-from build123d import (Plane, Cylinder, Box, Pos, Rot, Align, Location, Vector, RectangleRounded, loft)
+from build123d import (Plane, Cylinder, Box, Pos, Align, Location, Vector, RectangleRounded, loft)
 
 C3 = (Align.CENTER, Align.CENTER, Align.MIN)
 CC = (Align.CENTER, Align.CENTER, Align.CENTER)

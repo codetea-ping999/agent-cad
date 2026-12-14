@@ -87,7 +87,7 @@ def test_bike_key_clearances(bike):
 
 
 # ------------------------------------------------------------------------------ rider / ergonomics
-from agent_cad.bike.rider import Rider, FitTargets, solve_fit, design
+from agent_cad.bike.rider import Rider, solve_fit, design
 
 
 def test_rider_scaling_keeps_proportions():
