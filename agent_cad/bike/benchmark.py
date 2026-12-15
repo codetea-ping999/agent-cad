@@ -165,7 +165,7 @@ def place_rider(f: Frame, r=None, saddle_bb_to_sit=None, post_setback=15.0, spac
     t = R.FitTargets()
     crank = crank or f.crank or 170.0
     if saddle_bb_to_sit is None:
-        saddle_bb_to_sit = R.solve_fit(r, t).sit[1] / math.sin(math.radians(72.0))
+        saddle_bb_to_sit = math.hypot(*R.solve_fit(r, t).sit)
     sa = math.radians(f.seat_angle)
     z = saddle_bb_to_sit * math.sin(sa)
     sit = (-z / math.tan(sa) - (post_setback + 25.0), z)
