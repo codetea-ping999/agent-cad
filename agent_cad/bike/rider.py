@@ -437,7 +437,8 @@ BAR_CLAMP_ZONE = {360.0: 80.0, 380.0: 100.0}
 
 
 def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=None, bar=None, std=None,
-           post_setbacks=(20.0, 25.0, 0.0), ht_min=95.0, seat_angle_range=(72.0, 75.0)) -> Design:
+           post_setbacks=(20.0, 25.0, 0.0), ht_min=95.0, seat_angle_range=(72.0, 75.0),
+           proportional=True) -> Design:
     """Solve the frame and cockpit for rider r: contact points first, frame after.
 
     A short rider on 700C wheels can need a head tube shorter than the bearings allow (the
@@ -453,6 +454,8 @@ def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=Non
         from ..parts.stem import StemParams
         ln, ang = LEVELS[t.level]["stem"]
         stem = StemParams(length=ln, angle_deg=ang)
+    if proportional:
+        return _proportional(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range)
     torsos = [x for x in (t.torso, t.torso + 2.5, t.torso + 5.0, hi) if x <= hi]
     # racers raise the torso before going to small wheels; fitness riders keep their posture
     order = ([(tor, b) for b in (std.wheel.bsd, WHEEL_650B) for tor in torsos] if t.level != "hobby" else
@@ -472,6 +475,81 @@ def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=Non
             d.notes.insert(0, f"前傾を {t.torso:.0f}° から {torso:.1f}° に起こした（範囲内）")
         return d
     raise ValueError(f"{r.name}: 解なし -- " + " / ".join(errors))
+
+
+# ------------------------------------------------------------------------------ size-proportional design
+# Production practice (benchmark.py, 2026-12-15), applied size by size:
+# - Cannondale / Felt / Specialized change head angle and fork offset with size and keep the trail
+#   (BMC keeps 63 mm on every size); makers' median trail is 57 mm. The head angle follows the
+#   makers' regression on stack (70.7 deg at 470 -> 73.2 deg at 600).
+# - Makers keep frame reach on one line of stack (SD 3.6 mm) and fit the rider with the stem:
+#   Tarmac SL8 70 -> 110 mm, BMC 90 -> 120 mm. Same here for the hobby level (the level
+#   calibrated on those frames); racers keep their level stem.
+# - Makers stay on 700C down to the smallest size (EVO 44: 144-154 cm riders): every torso
+#   in range is tried on 700C before 650B.
+TRAIL_TARGET = 57.0
+FORK_OFFSETS = (43.0, 45.0, 47.0, 50.0, 53.0, 55.0)
+STEM_LENGTHS = (70.0, 80.0, 90.0, 100.0, 110.0)
+HTA_RANGE = (70.5, 73.5)
+
+
+def market_head_angle(stack):
+    from .benchmark import head_angle_at_stack
+    return min(max(round(head_angle_at_stack(stack), 1), HTA_RANGE[0]), HTA_RANGE[1])
+
+
+def offset_for_trail(head_angle, wheel_r, target=TRAIL_TARGET):
+    a = math.radians(head_angle)
+    return min(FORK_OFFSETS, key=lambda o: abs((wheel_r * math.cos(a) - o) / math.sin(a) - target))
+
+
+def _proportional(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range) -> Design:
+    from ..parts.stem import StemParams
+    from .benchmark import reach_at_stack
+    lo, hi = t.torso_range
+    # the top of the range is left out: the built bike re-solves the posture and lands a little off
+    torsos = [x for x in (t.torso, t.torso + 2.5, t.torso + 5.0) if x < hi]
+    stems = ([replace(stem, length=L) for L in STEM_LENGTHS] if t.level == "hobby" else [stem])
+    errors = []
+    for bsd in (std.wheel.bsd, WHEEL_650B):
+        st = std if bsd == std.wheel.bsd else replace(std, wheel=replace(std.wheel, bsd=bsd))
+        dz = (std.wheel.tyre_od - st.wheel.tyre_od) / 2
+        wr = st.wheel.tyre_od / 2
+        for torso in torsos:
+            tt = replace(t, torso=torso)
+            best = None
+            for sp in stems:
+                g = replace(base, bb_drop=base.bb_drop - dz, fork_a2c=base.fork_a2c - dz)
+                try:
+                    d = None
+                    for _ in range(3):           # head angle depends on stack, stack (weakly) on head angle
+                        d = _design(r, tt, g, sp, bar, st, post_setbacks, ht_min, seat_angle_range)
+                        ha = market_head_angle(d.geometry.stack)
+                        if abs(ha - g.head_angle) < 0.05:
+                            break
+                        g = replace(g, head_angle=ha, fork_offset=offset_for_trail(ha, wr))
+                        d = None
+                    if d is None:
+                        d = _design(r, tt, g, sp, bar, st, post_setbacks, ht_min, seat_angle_range)
+                except ValueError as e:
+                    errors.append(f"torso {torso}° / BSD {bsd:.0f} / stem {sp.length:.0f}: {e}")
+                    continue
+                err = d.geometry.reach - reach_at_stack(d.geometry.stack)[0]
+                if best is None or abs(err) < abs(best[0]):
+                    best = (err, d)
+            if best is None:
+                continue
+            d = best[1]
+            g = d.geometry
+            d.notes.insert(0, f"サイズ別設計：ヘッド角 {g.head_angle:.1f}°・フォークオフセット {g.fork_offset:.0f} mm"
+                              f"（トレール目標 {TRAIL_TARGET:.0f} mm）、ステム {g.stem_length:.0f} mm"
+                              f"（リーチは市販車のスタック–リーチ線に対し {best[0]:+.0f} mm）")
+            if bsd != std.wheel.bsd:
+                d.notes.insert(0, f"700C では前傾を範囲内で起こしてもヘッドチューブが {ht_min:.0f} mm 未満のため 650B（ISO 584）を採用")
+            if torso != t.torso:
+                d.notes.insert(0, f"前傾を {t.torso:.0f}° から {torso:.1f}° に起こした（範囲内）")
+            return d
+    raise ValueError(f"{r.name}: 解なし -- " + " / ".join(errors[-6:]))
 
 
 def _design(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range) -> Design:

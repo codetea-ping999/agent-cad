@@ -109,8 +109,28 @@ def test_fit_hits_targets_and_literature():
 
 
 def test_small_rider_gets_650b():
-    d = design(Rider.aist("female", 5))
+    # the old fixed-geometry solver needed 650B for the smallest rider
+    d = design(Rider.aist("female", 5), proportional=False)
     assert d.std.wheel.bsd == 584.0 and any("650B" in n for n in d.notes)
+
+
+def test_size_proportional_design():
+    """Makers' practice: 700C on every size, trail kept by head angle + offset, reach on the
+    makers' stack-reach line and the rider fitted with the stem (benchmark.py)."""
+    from agent_cad.bike.benchmark import reach_at_stack
+    out = {}
+    for sex, pct in (("male", 5), ("male", 50), ("male", 95), ("female", 50)):
+        d = design(Rider.aist(sex, pct))
+        g = d.geometry
+        assert d.std.wheel.bsd == 622.0, (sex, pct, d.notes)
+        r = d.std.wheel.tyre_od / 2
+        a = math.radians(g.head_angle)
+        assert abs((r * math.cos(a) - g.fork_offset) / math.sin(a) - 57.0) < 2.5
+        out[(sex, pct)] = g
+    for k in (("male", 5), ("male", 50), ("male", 95)):
+        assert abs(out[k].reach - reach_at_stack(out[k].stack)[0]) < 10.0, k
+    assert out[("male", 5)].head_angle < out[("male", 50)].head_angle < out[("male", 95)].head_angle
+    assert out[("male", 5)].stem_length < out[("male", 50)].stem_length < out[("male", 95)].stem_length
 
 
 def test_ergonomics_on_built_bike(bike):

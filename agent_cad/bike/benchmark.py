@@ -154,6 +154,16 @@ def reach_at_stack(stack: float):
     return a + b * stack, sd
 
 
+def head_angle_at_stack(stack: float) -> float:
+    """Head angle from the makers' linear regression on stack (small frames are slacker)."""
+    xs = [f.stack for f in FRAMES]
+    ys = [f.head_angle for f in FRAMES]
+    n = len(xs)
+    mx, my = sum(xs) / n, sum(ys) / n
+    b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sum((x - mx) ** 2 for x in xs)
+    return my + b * (stack - mx)
+
+
 def place_rider(f: Frame, r=None, saddle_bb_to_sit=None, post_setback=15.0, spacers=15.0, elbow=25.0,
                 crank=None, stem=None, bar=None):
     """This project's rider on a production frame: saddle at the same BB-to-sit distance on the
