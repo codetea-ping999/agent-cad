@@ -43,6 +43,35 @@ class FrameParams:
     density_g_cm3: float = 2.70
 
 
+# ------------------------------------------------------------------ size-proportional tube set
+# Cannondale "Proportional Response": in aluminium the tube diameters, butting and wall thickness
+# change with frame size; Cannondale also reports head-tube stiffness rising with size while BB
+# stiffness stays about the same (SYSTEMSIX, cyclowired 2018). The rule here, per main tube
+# (down tube, top tube), relative to the reference size (AIST male p50, 63.6 kg):
+#   stiffness: same deflection per length under a load ~ rider mass -> E*I ~ m * L^2
+#   strength:  ISO 4210-6 loads do not depend on size -> bending stress ~ L / (D^2 t) kept -> D^2 ~ L
+# With the wall kept (weldability), I ~ D^3 t, so D = D_ref * max((m/m_ref * (L/L_ref)^2)^(1/3),
+# (L/L_ref)^(1/2)). Small frames are held by strength (they cannot lose much), large frames
+# grow for stiffness. Chainstays / seat stays stay: BB stiffness the same on every size.
+# The rule is a first sizing: the frame FEA (ISO 4210-6) is still open.
+REF_RIDER_KG = 63.6
+REF_LEN = {"dt": 605.0, "tt": 528.7}         # BB -> down-tube/head junction; top-tube axis, p50
+TUBE_OD_RANGE = {"dt": (38.1, 50.8), "tt": (31.8, 38.1)}
+
+
+def proportional_params(k: Skeleton, rider_kg: float, base: FrameParams = FrameParams()) -> FrameParams:
+    L = {"dt": k.dt_head.length, "tt": (k.tt_head - k.tt_seat).length}
+    ref = {"dt": base.dt_od, "tt": base.tt_od}
+    od = {}
+    for t in ("dt", "tt"):
+        r = L[t] / REF_LEN[t]
+        f = max((rider_kg / REF_RIDER_KG * r ** 2) ** (1 / 3), r ** 0.5)
+        lo, hi = TUBE_OD_RANGE[t]
+        od[t] = round(min(max(ref[t] * f, lo), hi), 1)
+    from dataclasses import replace as _r
+    return _r(base, dt_od=od["dt"], tt_od=od["tt"])
+
+
 def _tube(p0: Vector, p1: Vector, d: float, ext0=0.0, ext1=0.0) -> Solid:
     v = p1 - p0
     L = v.length

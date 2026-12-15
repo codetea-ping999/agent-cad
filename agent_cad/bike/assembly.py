@@ -46,6 +46,9 @@ def config_for(r=None, targets=None, **kw) -> BikeConfig:
     d = solve_design(r, t)
     std = replace(d.std, drive=replace(d.std.drive, crank_l=d.crank))
     kw.setdefault("stem", d.stem)
+    if "frame" not in kw:          # tube set per size (frame.proportional_params)
+        k = solve(replace(d.geometry, stem_length=d.stem.length, stem_angle=d.stem.angle_deg), std)
+        kw["frame"] = frame_mod.proportional_params(k, r.mass_kg)
     # finger span = reach + bar radius 11.9 + blade 14 must stay within the hand's reach (4 mm spare)
     reach = max(30.0, min(45.0, d.fit.lever_reach_max - 11.9 - 14.0 - 4.0))
     return BikeConfig(geometry=d.geometry, bar=d.bar, std=std, rider=r, design=d,

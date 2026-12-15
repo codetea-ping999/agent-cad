@@ -626,7 +626,8 @@ def _design(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range)
     tt_head_z = stack - base.tt_head_offset * math.sin(ha)
     # standover: top-tube top at mid-length + sole <= crotch - margin; slope the top tube if needed
     bb_h = std.wheel.tyre_od / 2 - base.bb_drop
-    tt_od = 34.9
+    from .frame import TUBE_OD_RANGE
+    tt_od = TUBE_OD_RANGE["tt"][1]          # largest top tube of the size run (frame.proportional_params)
     allowed = r.crotch_h + t.shoe_sole - t.standover_min - bb_h - tt_od / 2   # max tt axis z at mid
     drop = base.top_tube_drop
     for _ in range(60):

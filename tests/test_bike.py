@@ -215,3 +215,15 @@ def test_levels_lower_the_torso():
     assert drop["hobby"] < drop["amateur"] < drop["pro"], drop
     assert all(x.std.wheel.bsd == 622.0 for x in d.values())
     assert tor["hobby"] == 50.0
+
+
+def test_tube_set_scales_with_size():
+    """Cannondale-style proportional tube set: large frames grow for stiffness, small frames
+    are held near the reference by the size-independent ISO loads."""
+    from agent_cad.bike.assembly import config_for
+    from agent_cad.bike.frame import FrameParams
+    ref = FrameParams()
+    od = {k: config_for(Rider.aist(*k)).frame for k in (("male", 5), ("male", 50), ("male", 95))}
+    assert od[("male", 50)].dt_od == pytest.approx(ref.dt_od, abs=0.2)
+    assert od[("male", 5)].dt_od < od[("male", 50)].dt_od < od[("male", 95)].dt_od
+    assert od[("male", 5)].dt_od > 0.95 * ref.dt_od          # strength floor
