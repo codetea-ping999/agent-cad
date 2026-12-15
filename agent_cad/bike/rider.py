@@ -10,7 +10,8 @@ Ergonomic design order (the rider fixes the contact points, the frame follows):
    (hood grip) from target joint angles, using a planar link model of the rider:
    knee flexion 25-35 deg at bottom dead centre (Holmes 1994 et al., the only "scientifically
    based" fit rule per Holliday & Swart 2021), knee over pedal spindle (KOPS) at 3 o'clock,
-   torso 40-50 deg on the hoods ("fitness" range, Pruitt & Matheny 2006), shoulder ~90 deg,
+   torso (back angle) 50 deg and hip-shoulder-elbow 69 deg on the hoods (Retül ranges,
+   calibrated on production frames -- see LEVELS),
    elbow 20-30 deg flexed (Burt 2014). Crank length 20 % of leg length (Martin & Spirduso
    2001), bar width = shoulder (biacromial) breadth, brake-lever reach from hand length.
 3. Frame -- ``design`` -- stack, reach, seat angle, seat-tube length, top-tube slope (for
@@ -127,10 +128,10 @@ class FitTargets:
     knee_range: tuple = (25.0, 35.0)
     kops: float = 0.0                 # anterior knee ahead of the pedal spindle at 3 o'clock, mm
     kops_range: tuple = (-20.0, 20.0)
-    torso: float = 45.0               # torso above horizontal, hands on hoods (40-50 fitness)
-    torso_range: tuple = (40.0, 50.0)
-    shoulder: float = 80.0            # torso-to-upper-arm angle (no validated range; Holliday 2021: 112±7 racers)
-    shoulder_range: tuple = (75.0, 115.0)
+    torso: float = 50.0               # back angle (hip-shoulder line above horizontal), hands on hoods
+    torso_range: tuple = (45.0, 55.0)
+    shoulder: float = 69.0            # hip-shoulder-elbow angle (Retül "shoulder angle to elbow")
+    shoulder_range: tuple = (60.0, 70.0)
     elbow: float = 25.0               # flexion (Burt 2014: 20-30 on the hoods)
     elbow_range: tuple = (15.0, 30.0)
     hip_min: float = 50.0             # min torso-thigh angle at TDC (Burt 2014: 55-65 road; >= 50 accepted)
@@ -146,7 +147,8 @@ class FitTargets:
     @staticmethod
     def for_level(level: str = "hobby", **kw) -> "FitTargets":
         L = LEVELS[level]
-        return FitTargets(torso=L["torso"], torso_range=L["torso_range"], shoulder=L["shoulder"], level=level, **kw)
+        return FitTargets(torso=L["torso"], torso_range=L["torso_range"], shoulder=L["shoulder"],
+                          shoulder_range=L["shoulder_range"], level=level, **kw)
 
 
 # Riding level -> torso lean on the hoods (deg above horizontal). Pruitt & Matheny 2006:
@@ -155,10 +157,21 @@ class FitTargets:
 # upper-arm angle measured 112 +- 7 deg in competitive riders (Holliday & Swart 2021).
 # Racers run longer, steeper (inverted) stems to get the bar low: stem = (length, angle).
 # Only 90 mm / 6 deg is released (AC-1001); the others are dimension variants of it.
+# Calibration (2026-12-15, user-approved): the hobby targets are set from two independent sources.
+# Retül (Specialized's fit system) defines back angle = hip-shoulder line vs horizontal, recommended
+# 50-65 (measured 50 +- 8, Branco et al. 2022) and shoulder angle to elbow = hip-shoulder-elbow,
+# recommended 60-70 (Scoz et al. 2021). This model's rider placed on seven production race frames
+# sized for 169.5 cm (benchmark.py: Specialized, BMC, Giant, Felt, Cannondale x2, Trek) sits at
+# torso 48-50 / shoulder 67-69. The former 45 / 80 lay outside both and gave reach +78 mm.
+# Amateur / pro keep their earlier values: not yet calibrated (the model reads the torso high for
+# low positions -- open item).
 LEVELS = {
-    "hobby":   dict(torso=45.0, torso_range=(40.0, 50.0), shoulder=80.0, stem=(90.0, 6.0), label="ホビーライダー（フィットネス）"),
-    "amateur": dict(torso=40.0, torso_range=(35.0, 45.0), shoulder=83.0, stem=(100.0, 10.0), label="アマチュアレーサー"),
-    "pro":     dict(torso=35.0, torso_range=(30.0, 40.0), shoulder=86.0, stem=(110.0, 17.0), label="選手（ロードレース）"),
+    "hobby":   dict(torso=50.0, torso_range=(45.0, 55.0), shoulder=69.0, shoulder_range=(60.0, 70.0), stem=(90.0, 6.0),
+                    label="ホビーライダー（フィットネス）"),
+    "amateur": dict(torso=40.0, torso_range=(35.0, 45.0), shoulder=83.0, shoulder_range=(75.0, 115.0), stem=(100.0, 10.0),
+                    label="アマチュアレーサー"),
+    "pro":     dict(torso=35.0, torso_range=(30.0, 40.0), shoulder=86.0, shoulder_range=(75.0, 115.0), stem=(110.0, 17.0),
+                    label="選手（ロードレース）"),
 }
 
 

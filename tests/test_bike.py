@@ -118,7 +118,7 @@ def test_ergonomics_on_built_bike(bike):
     er = {r["rule"]: r for r in res["ergonomics"]["rules"]}
     assert res["ergonomics"]["pass"], [r for r in er.values() if not r["pass"]]
     assert er["ergo.knee_bdc"]["value"] == pytest.approx(30.0, abs=0.5)
-    assert er["ergo.torso"]["value"] == pytest.approx(45.0, abs=0.5)
+    assert er["ergo.torso"]["value"] == pytest.approx(50.0, abs=0.5)
     assert abs(er["ergo.kops"]["value"]) < 1.0
     assert res["pass"]
 
@@ -144,7 +144,7 @@ def test_postures_order_and_range_of_motion(bike):
     assert all(x["pass"] for x in rules), [x for x in rules if not x["pass"]]
     tor = {n: p.angles["torso_deg"] for n, p in poses.items()}
     assert tor["aero"] < tor["drops"] < tor["hoods"] < tor["tops"]
-    assert poses["hoods"].angles["torso_deg"] == pytest.approx(45.0, abs=1.0)
+    assert poses["hoods"].angles["torso_deg"] == pytest.approx(50.0, abs=1.0)
     assert poses["aero"].angles["forearm_slope_deg"] < 15.0
     for p in poses.values():
         assert p.joints["knee_right"].Y < 0 < p.joints["knee_left"].Y
@@ -194,4 +194,4 @@ def test_levels_lower_the_torso():
     drop = {lv: d[lv].fit.report()["saddle_to_hood_drop"] for lv in d}
     assert drop["hobby"] < drop["amateur"] < drop["pro"], drop
     assert all(x.std.wheel.bsd == 622.0 for x in d.values())
-    assert tor["hobby"] == 45.0
+    assert tor["hobby"] == 50.0

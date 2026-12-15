@@ -62,7 +62,7 @@ def checks(A, r: Rider, t: FitTargets = FitTargets()):
         _rule("torso", p["torso_deg"], t.torso_range,
               f"ブラケット把持時の体幹前傾 {t.torso_range[0]:g}–{t.torso_range[1]:g}°（{LEVELS[t.level]['label']}。"
               "Pruitt & Matheny 2006：フィットネス 40–50°、レーシング 30–45°）"),
-        _rule("shoulder", p["shoulder_deg"], t.shoulder_range, "体幹と上腕のなす角（推奨範囲の定説なし。Holliday 2021 実測 99–129°）"),
+        _rule("shoulder", p["shoulder_deg"], t.shoulder_range, "腰・肩・肘のなす角（Retül の Shoulder Angle to Elbow。推奨 60–70°、Scoz 2021）"),
         _rule("hip_tdc", p["hip_min_deg"], (t.hip_min, None), "上死点の股関節角（体幹–大腿）の最小値。小さすぎると腹部圧迫・骨盤後傾"),
         {"rule": "ergo.leg_reach", "value": p["legs_reach"], "pass": p["legs_reach"],
          "basis": "全クランク角で脚が届く（膝が伸び切らない）"},
