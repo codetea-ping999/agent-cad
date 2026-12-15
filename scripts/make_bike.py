@@ -140,11 +140,14 @@ def main(argv=None):
     ap.add_argument("--no-render", action="store_true")
     ap.add_argument("--steer", type=float, default=0.0)
     ap.add_argument("--rider", default="male:50", help="sex:pct (AIST 2003), a JSON file, or none")
+    ap.add_argument("--level", default="hobby", choices=["hobby", "amateur", "pro"],
+                    help="riding level: design torso lean and stem (rider.LEVELS)")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     t0 = time.time()
     r = rider_from(a.rider)
-    cfg = config_for(r, steer_deg=a.steer) if r else BikeConfig(steer_deg=a.steer)
+    from agent_cad.bike.rider import FitTargets
+    cfg = (config_for(r, FitTargets.for_level(a.level), steer_deg=a.steer) if r else BikeConfig(steer_deg=a.steer))
     A = build_bike(cfg)
     riders, design = {}, None
     if r:

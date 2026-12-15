@@ -92,6 +92,16 @@ def tube(points, radii, hint=Vector(1, 0, 0)):
     return Compound(beads)
 
 
+def limb(points, radii, hint=Vector(1, 0, 0)):
+    """Skin of a body segment: a lofted tube with rounded (ellipsoid) ends, so joints blend."""
+    out = [tube(points, radii, hint)]
+    for i, j in ((0, 1), (len(points) - 1, len(points) - 2)):
+        d = (points[i] - points[j]).normalized()
+        ra, rb = radii[i]
+        out.append(ellipsoid(points[i], _perp(d, hint), d, ra, rb, min(ra, rb) * 0.9))
+    return out
+
+
 def rod(points, r):
     sp = Spline(*points) if len(points) > 2 else Spline(points[0], points[1])
     return sweep(Plane(origin=sp @ 0, z_dir=sp % 0) * Circle(r), path=sp)
@@ -170,25 +180,38 @@ class Anatomy:
 
     # ------------------------------------------------------------------ landmarks
     def spine_pts(self):
-        """Vertebral body centres S1 .. T1 in the trunk frame, then C7 .. C1 to the skull."""
-        m, T = self.m, self.T
-        L = T.L
-        ctrl = [(60, -40), (150, -28), (235, -42), (330, -62), (420, -60), (L + 15 * self.k, -45)]
-        sp = Spline(*[T.p(m(z) if i < 5 else z, m(x)) for i, (z, x) in enumerate(ctrl)])
-        thor_lumb = [sp @ (i / 16.0) for i in range(17)]          # L5 .. T1 (17 levels)
-        c_base = thor_lumb[-1]
-        occ = self.J["occiput"] - self.Hd.x * m(10)
-        mid = (c_base + occ) * 0.5 + self.T.x * m(12)                # cervical lordosis
-        cs = Spline(c_base, mid, occ)
-        cerv = [cs @ (i / 7.5) for i in range(1, 8)]                # C7 .. C1
-        return thor_lumb, cerv
+        """Vertebral body centres from the posture's spine: L5 .. T1, then C7 .. C1."""
+        V = self.P.spine
+        return V[:17], V[17:]
+
+    def tan(self, i):
+        V = self.P.spine
+        return (V[min(i + 1, len(V) - 1)] - V[max(i - 1, 0)]).normalized()
+
+    def ant(self, i):
+        t = self.tan(i)
+        return Vector(t.Z, 0, -t.X).normalized()
+
+    def sp(self, i, a=0.0, y=0.0, u=0.0):
+        """Point in vertebra i's frame (mm at the reference stature): a anterior, y to the
+        rider's left, u up the spine. 0..4 = L5..L1, 5..16 = T12..T1, 17.. = C7.."""
+        m = self.m
+        return self.P.spine[i] + self.ant(i) * m(a) + Vector(0, m(y), 0) + self.tan(i) * m(u)
+
+    @staticmethod
+    def T_(n):                    # index of thoracic vertebra Tn
+        return 17 - n
+
+    @staticmethod
+    def L_(n):                    # index of lumbar vertebra Ln
+        return 5 - n
 
     def pelvis_pt(self, x, y, z):
         return self.Pv.p(self.m(z), self.m(x), self.m(y))
 
     # ------------------------------------------------------------------ skeleton
     def skeleton(self):
-        m, J, Pv, T = self.m, self.J, self.Pv, self.T
+        m, J, Pv = self.m, self.J, self.Pv
         # pelvis: origin at the hip-joint mid point, z from the sit bones to the hip joints
         pel = []
         for s in (-1, 1):
@@ -209,8 +232,8 @@ class Anatomy:
         verts = []
         allv = tl + cerv
         for i, c in enumerate(allv):
-            d = (allv[min(i + 1, len(allv) - 1)] - allv[max(i - 1, 0)]).normalized()
-            ant = _perp(d, T.x)
+            d = self.tan(i)
+            ant = self.ant(i)
             if i < 5:
                 rb = (m(17), m(25), m(12)); sp_len, sp_r = m(32), (m(14), m(4), m(8))
             elif i < 17:
@@ -223,39 +246,38 @@ class Anatomy:
             if i < 5:
                 verts.append(ellipsoid(c - ant * m(14), ant, d, m(5), m(36), m(5)))                     # transverse processes
         self.add("skeleton", "spine", verts, BONE)
-        # ribs and sternum (trunk frame)
+        # ribs and sternum, each rib in its own vertebra's frame (they fan with the kyphosis)
         W, D = self.B["chest_b"] * 0.80, self.B["chest_d"]
-        xf = 0.5 * D - 22
+        xf = D - 60.0 - 14.0                                        # vertebral body -> sternum
         taper = [0.55, 0.68, 0.78, 0.86, 0.92, 0.96, 1.0, 1.0, 0.98, 0.95, 0.90, 0.85]
         ends = [12, 12, 12, 12, 12, 12, 14, 32, 45, 58, 100, 120]
-        ribs = []
-        thor = tl[5:17][::-1]                                        # T1 .. T12
-        for i, v in enumerate(thor):
-            xs = (v - T.a).dot(T.x) / self.k
-            zs = (v - T.a).dot(T.z) / self.k
-            xc, a, b = (xs + xf) / 2, (xf - xs) / 2 + 8, W / 2 * taper[i]
+        ribs, front = [], []
+        for i in range(12):                                          # T1 .. T12
+            vi = self.T_(i + 1)
+            xc, a, b = xf / 2 - 4, xf / 2 + 8, W / 2 * taper[i]
             drop = 30 + 3 * i
             for s in (-1, 1):
                 pts = []
                 for phi in [f for f in (172, 150, 120, 90, 60, 35) if f > ends[i] + 5] + [ends[i]]:
                     prog = (180 - phi) / 180
-                    zz = zs - drop * prog - (0 if i < 7 else (25 * prog if i < 10 else 0))
-                    pts.append(T.p(m(zz), m(xc + a * math.cos(math.radians(phi))), m(s * b * math.sin(math.radians(phi)))))
-                if i >= 7 and i < 10:
-                    pts[-1] = pts[-1] + T.z * m(18)                  # costal cartilage turns up
+                    up = -drop * prog + (25 * prog if 7 <= i < 10 else 0)
+                    pts.append(self.sp(vi, xc + a * math.cos(math.radians(phi)), s * b * math.sin(math.radians(phi)), up))
                 ribs.append(rod(pts, m(4.5 if i else 6.0)))
-        z1 = (thor[0] - T.a).dot(T.z) / self.k
-        ribs.append(tube([T.p(m(z1 - 30), m(xf + 4)), T.p(m(z1 - 120), m(xf + 6)), T.p(m(z1 - 200), m(xf - 2))],
-                         [(m(9), m(26)), (m(8), m(16)), (m(5), m(8))], T.x))          # sternum
+            if i < 7:
+                front.append(self.sp(vi, xf + 6, 0, -drop * 0.93))
+        ribs.append(tube([front[0] + (front[0] - front[2]).normalized() * m(12), front[3], front[6]],
+                         [(m(9), m(26)), (m(8), m(16)), (m(5), m(9))], self.ant(self.T_(4))))      # sternum
         self.add("skeleton", "thorax", ribs, BONE)
         # shoulder girdle, arms
-        manub = T.p(m((z1 - 25)), m(xf + 2))
+        manub = front[0] + (front[0] - front[2]).normalized() * m(10)
+        t1 = self.T_(1)
         for nm, S in self.seg.items():
             s = S["side"]
             sj, wr, gr = J[f"shoulder_{nm}"], J[f"wrist_{nm}"], J[f"grip_{nm}"]
-            acro = sj + T.z * m(18) + Vector(0, s * m(18), 0)
-            girdle = [rod([manub + Vector(0, s * m(12), 0), (manub + acro) * 0.5 + T.x * m(18) + T.z * m(10), acro], m(6.5))]
-            girdle.append(ellipsoid(T.p(m(z1 - 95), m(-0.5 * D + 25), m(s * 88)) + Vector(0, 0, 0), T.x, T.z, m(10), m(55), m(72)))   # scapula
+            acro = sj + self.tan(t1) * m(18) + Vector(0, s * m(18), 0)
+            girdle = [rod([manub + Vector(0, s * m(12), 0), (manub + acro) * 0.5 + self.ant(t1) * m(10) + self.tan(t1) * m(12), acro], m(6.5))]
+            girdle.append(ellipsoid(self.sp(self.T_(5), -52, s * 92, 10), self.ant(self.T_(5)), self.tan(self.T_(5)),
+                                    m(10), m(55), m(72)))                                          # scapula
             self.add("skeleton", f"shoulder_girdle_{nm}", girdle, BONE)
             U = S["upper_arm"]
             arm = [ellipsoid(sj, U.x, U.z, m(23), m(23), m(23)),
@@ -323,10 +345,10 @@ class Anatomy:
 
     # ------------------------------------------------------------------ muscles
     def muscles(self):
-        m, J, T, Pv = self.m, self.J, self.T, self.Pv
+        m, J, Pv = self.m, self.J, self.Pv
         tl, cerv = self.spine_pts()
-        z1 = (tl[16] - T.a).dot(T.z)
-        D = self.B["chest_d"]
+        T_, xf = self.T_, self.B["chest_d"] - 74.0
+        sternum_top = self.sp(T_(1), xf + 6, 0, -32)
         for nm, S in self.seg.items():
             s = S["side"]
             Th, Sh, U, F = S["thigh"], S["shank"], S["upper_arm"], S["forearm"]
@@ -365,27 +387,27 @@ class Anatomy:
                 ("peroneus", fusi(Sh.p(m(40), m(-4), m(34)), Sh.p(Sh.L - m(10), m(-10), m(30)), m(22), m(18),
                                  push=Sh.y * m(8), hint=Sh.x)),
                 # trunk (one side)
-                ("rectus_abdominis", fusi(self.pelvis_pt(48, 22 * s, -34), T.p(z1 - m(230), m(D / 2 - 18), m(42 * s)),
-                                         m(70), m(14), push=T.x * m(26), hint=Vector(0, 1, 0),
+                ("rectus_abdominis", fusi(self.pelvis_pt(48, 22 * s, -34), self.sp(T_(8), xf + 8, 42 * s),
+                                         m(70), m(14), push=self.ant(self.L_(2)) * m(30), hint=Vector(0, 1, 0),
                                          profile=((0, 0.5), (0.3, 1), (0.7, 1), (1, 0.9)))),
-                ("external_oblique", fusi(T.p(z1 - m(250), m(25), m(s * 120)), self.pelvis_pt(20, 125 * s, 85), m(14), m(90),
+                ("external_oblique", fusi(self.sp(T_(9), xf * 0.55, s * 120), self.pelvis_pt(20, 125 * s, 85), m(14), m(90),
                                          push=Vector(0, s * m(26), 0), hint=Vector(0, 1, 0))),
-                ("latissimus_dorsi", fusi(T.p(m(150), m(-75), m(40 * s)), U.p(m(55), m(-5), m(-14)), m(14), m(130),
-                                         push=T.x * m(-30) + Vector(0, s * m(40), 0), hint=T.x,
+                ("latissimus_dorsi", fusi(self.sp(self.L_(3), -45, 40 * s), U.p(m(55), m(-5), m(-14)), m(14), m(130),
+                                         push=self.ant(T_(10)) * m(-30) + Vector(0, s * m(40), 0), hint=self.ant(T_(10)),
                                          profile=((0, 1.0), (0.4, 1.0), (0.8, 0.6), (1, 0.15)))),
-                ("pectoralis_major", fusi(T.p(z1 - m(100), m(D / 2 - 10), m(20 * s)), U.p(m(50), m(12), m(-8)), m(22), m(110),
-                                         push=T.x * m(24), hint=T.x,
+                ("pectoralis_major", fusi(self.sp(T_(4), xf + 12, 20 * s, -15), U.p(m(50), m(12), m(-8)), m(22), m(110),
+                                         push=self.ant(T_(4)) * m(24), hint=self.ant(T_(4)),
                                          profile=((0, 1.0), (0.4, 1.0), (0.8, 0.6), (1, 0.2)))),
-                ("trapezius_upper", fusi(J["occiput"] - self.Hd.x * m(30) + Vector(0, s * m(15), 0), J[f"shoulder_{nm}"] + T.z * m(20) + T.x * m(-10),
-                                        m(16), m(60), push=T.z * m(30) + T.x * m(-20), hint=T.x)),
-                ("trapezius_mid", fusi(tl[12] - T.x * m(40), J[f"shoulder_{nm}"] + T.z * m(10) + T.x * m(-30), m(12), m(70),
-                                      push=T.x * m(-30), hint=T.x)),
-                ("erector_spinae", tube([tl[i] - T.x * m(42 if i < 5 else 36) + Vector(0, s * m(26), 0) for i in range(0, 17, 2)],
-                                        [(m(28 - 1.2 * i), m(22 - 0.9 * i)) for i in range(0, 17, 2)], T.x)),
+                ("trapezius_upper", fusi(J["occiput"] - self.Hd.x * m(30) + Vector(0, s * m(15), 0), J[f"shoulder_{nm}"] + self.tan(T_(1)) * m(20) - self.ant(T_(1)) * m(10),
+                                        m(16), m(60), push=self.tan(T_(1)) * m(25) - self.ant(T_(1)) * m(20), hint=self.ant(T_(1)))),
+                ("trapezius_mid", fusi(self.sp(T_(5), -42), J[f"shoulder_{nm}"] + self.tan(T_(1)) * m(10) - self.ant(T_(1)) * m(30), m(12), m(70),
+                                      push=self.ant(T_(4)) * m(-30), hint=self.ant(T_(4)))),
+                ("erector_spinae", tube([self.sp(i, -(42 if i < 5 else 36), s * 26) for i in range(0, 17, 2)],
+                                        [(m(28 - 1.2 * i), m(22 - 0.9 * i)) for i in range(0, 17, 2)], self.ant(8))),
                 ("sternocleidomastoid", fusi(J["occiput"] + self.Hd.x * m(10) + Vector(0, s * m(52), 0) - self.Hd.z * m(20),
-                                            T.p(z1 - m(25), m(D / 2 - 18), m(s * 18)), m(26), m(14), push=T.x * m(8), hint=T.x)),
+                                            sternum_top + Vector(0, s * m(18), 0), m(26), m(14), push=self.ant(T_(1)) * m(8), hint=self.ant(T_(1)))),
                 # arm
-                ("deltoid", fusi(J[f"shoulder_{nm}"] + T.z * m(26) + Vector(0, s * m(6), 0), U.p(U.L * 0.48, 0, m(16)), m(96), m(78),
+                ("deltoid", fusi(J[f"shoulder_{nm}"] + self.tan(T_(1)) * m(26) + Vector(0, s * m(6), 0), U.p(U.L * 0.48, 0, m(16)), m(96), m(78),
                                 push=U.y * m(10), hint=U.x, profile=((0, 0.75), (0.3, 1.0), (0.65, 0.75), (1, 0.15)))),
                 ("biceps_brachii", fusi(U.p(m(45), m(16)), F.p(m(30), m(12)), m(40), m(36), push=U.x * m(18), hint=U.y)),
                 ("triceps_brachii", fusi(U.p(m(30), m(-20)), U.p(U.L + m(10), m(-28)), m(50), m(42), push=U.x * m(-20), hint=U.y)),
@@ -403,46 +425,48 @@ class Anatomy:
 
     # ------------------------------------------------------------------ skin
     def skin(self):
-        m, J, T, B = self.m, self.J, self.T, self.B
-        L = T.L
-        hb, bd = B["hip_b"] / 2, B["buttock_d"] / 2
-        wz = B["iliac_h"] - self.r.trochanter_h / self.k
-        tl, _ = self.spine_pts()
-        torso_secs = [(-72, -30, bd * 0.80, hb * 0.86), (0, -22, bd, hb), (wz, -8, B["waist_d"] / 2, B["waist_b"] / 2),
-                      ((L / self.k) - 250, 0, B["chest_d"] / 2, B["chest_b"] / 2 + 8),
-                      ((L / self.k) - 105, -6, B["chest_d"] / 2 * 0.95, B["back_w"] / 2 + 6),
-                      ((L / self.k) + 18, -14, B["chest_d"] / 2 * 0.70, self.r.shoulder_w / self.k / 2 - 8),
-                      ((L / self.k) + 52, -26, B["chest_d"] / 2 * 0.52, B["neck_c"] / 6.3 + 40),
-                      ((L / self.k) + 72, -32, B["neck_c"] / 6.6, B["neck_c"] / 6.0)]
-        pts = [T.p(m(z), m(x)) for z, x, _, _ in torso_secs]
-        rr = [(m(d), m(b)) for _, _, d, b in torso_secs]
-        secs = [Plane(origin=p, x_dir=T.x, z_dir=T.z) * Ellipse(a, b) for p, (a, b) in zip(pts, rr)]
-        skin = {"trunk": loft(secs)}
-        # neck and head
-        nb = pts[-1]
+        m, J, B, Pv, T_ = self.m, self.J, self.B, self.Pv, self.T_
+        hb, bd, D = B["hip_b"] / 2, B["buttock_d"] / 2, B["chest_d"]
+        # trunk sections follow the posture's spine: pelvis (pelvis frame) then L3 .. C6 in each
+        # vertebra's frame; centres from the vertebral body forward (back surface ~70 mm behind it)
+        zl = (Pv.z + self.tan(0)).normalized()                     # pelvis -> lumbar transition
+        secs = [(self.pelvis_pt(-22, 0, -58), Pv.x, Pv.z, bd * 0.70, hb * 0.84),
+                (self.pelvis_pt(-18, 0, 0), _perp(zl, Pv.x), zl, bd * 0.86, hb * 0.98)]
+        for i, a, u, d, b in ((self.L_(3), B["waist_d"] / 2 - 68, 0, B["waist_d"] / 2, B["waist_b"] / 2),
+                              (T_(10), D / 2 - 62, 0, D / 2 * 0.97, (B["waist_b"] + B["chest_b"]) / 4 + 4),
+                              (T_(6), D / 2 - 60, 0, D / 2, B["chest_b"] / 2 + 8),
+                              (T_(3), D / 2 - 64, 0, D / 2 * 0.92, B["back_w"] / 2 + 6),
+                              (T_(1), D * 0.36 - 58, 18, D / 2 * 0.66, self.r.shoulder_w / self.k / 2 - 8),
+                              (17, 4, 14, D / 2 * 0.62, B["neck_c"] / 6.3 + 40),
+                              (18, 22, 0, B["neck_c"] / 6.6, B["neck_c"] / 6.0)):
+            secs.append((self.sp(i, a, 0, u), self.ant(i), self.tan(i), d, b))
+        faces = [Plane(origin=p, x_dir=x, z_dir=z) * Ellipse(m(d), m(b)) for p, x, z, d, b in secs]
+        skin = {"trunk": loft(faces)}
+        # neck: along the cervical spine, in front of it, into the skull
         Hd = self.Hd
         neck_top = J["occiput"] + Hd.x * m(30) + Hd.z * m(25)
-        skin["neck"] = tube([nb - T.z * m(10), (nb + neck_top) * 0.5, neck_top],
-                            [(m(B["neck_c"] / 6.6), m(B["neck_c"] / 6.0)), (m(54), m(58)), (m(52), m(56))], T.x)
+        skin["neck"] = limb([self.sp(18, 22), self.sp(20, 24), self.sp(22, 22), neck_top],
+                            [(m(B["neck_c"] / 6.6), m(B["neck_c"] / 6.0)), (m(56), m(60)), (m(54), m(58)), (m(52), m(56))],
+                            self.ant(20))
         hc = J["head_c"]
         skin["head"] = [ellipsoid(hc, Hd.x, Hd.z, m(B["head_l"] / 2), m(B["head_b"] / 2), m(B["head_h"] / 2 - 30)),
                         ellipsoid(hc + Hd.x * m(52) - Hd.z * m(60), Hd.x, Hd.z, m(48), m(58), m(55)),          # jaw / face
                         ellipsoid(hc + Hd.x * m(B["head_l"] / 2 + 6) - Hd.z * m(30), Hd.x, Hd.z, m(14), m(10), m(20))]   # nose
         for nm, S in self.seg.items():
             Th, Sh, U, F = S["thigh"], S["shank"], S["upper_arm"], S["forearm"]
-            skin[f"thigh_{nm}"] = tube([Th.p(-m(40), m(-10), m(10)), Th.p(Th.L * 0.25, m(2), m(6)), Th.p(Th.L * 0.6, m(4)),
+            skin[f"thigh_{nm}"] = limb([Th.p(-m(30), m(-14), m(8)), Th.p(Th.L * 0.25, m(2), m(6)), Th.p(Th.L * 0.6, m(4)),
                                         Th.p(Th.L * 0.88, m(6)), Th.p(Th.L + m(25), m(10))],
                                        [(m(B["thigh_d"] / 2 + 4), m(B["thigh_b"] / 2 + 4)), (m(B["thigh_d"] / 2), m(B["thigh_b"] / 2)),
                                         (m(76), m(70)), (m(64), m(60)), (m(B["knee_d"] / 2), m(B["knee_b"] / 2))], Th.x)
             cz = (self.r.knee_h / self.k - B["calf_h"])
-            skin[f"shank_{nm}"] = tube([Sh.p(m(0), m(8)), Sh.p(m(cz), m(-12)), Sh.p(Sh.L * 0.68, m(-4)),
+            skin[f"shank_{nm}"] = limb([Sh.p(m(0), m(8)), Sh.p(m(cz), m(-12)), Sh.p(Sh.L * 0.68, m(-4)),
                                         Sh.p(Sh.L - m(40), m(-2)), Sh.p(Sh.L + m(10), m(-4))],
                                        [(m(B["knee_d"] / 2), m(B["knee_b"] / 2)), (m(B["calf_d"] / 2), m(B["calf_b"] / 2)),
                                         (m(44), m(40)), (m(B["ankle_d"] / 2), m(B["ankle_b"] / 2)), (m(40), m(32))], Sh.x)
             ua_r = B["upper_arm_c"] / (2 * math.pi)
-            skin[f"upper_arm_{nm}"] = tube([U.p(-m(20), 0, m(8)), U.p(m(40), 0, m(10)), U.p(U.L * 0.55), U.p(U.L + m(15))],
+            skin[f"upper_arm_{nm}"] = limb([U.p(-m(20), 0, m(8)), U.p(m(40), 0, m(10)), U.p(U.L * 0.55), U.p(U.L + m(15))],
                                            [(m(54), m(56)), (m(ua_r + 8), m(ua_r + 12)), (m(ua_r), m(ua_r - 2)), (m(38), m(42))], U.x)
-            skin[f"forearm_{nm}"] = tube([F.p(-m(15)), F.p(F.L * 0.3), F.p(F.L * 0.75), F.p(F.L + m(10))],
+            skin[f"forearm_{nm}"] = limb([F.p(-m(15)), F.p(F.L * 0.3), F.p(F.L * 0.75), F.p(F.L + m(10))],
                                          [(m(40), m(42)), (m(42), m(44)), (m(30), m(36)), (m(24), m(32))], F.x)
             wr, gr = J[f"wrist_{nm}"], J[f"grip_{nm}"]
             hd = (gr - wr).normalized()
@@ -486,8 +510,6 @@ def check_volume(pose: Pose, r):
     solids = []
     for name, shp, _ in a.parts["skin"]:
         solids += list(shp.solids())
-    u = solids[0]
-    for sld in solids[1:]:
-        u = u + sld
+    u = solids[0].fuse(*solids[1:], tol=1e-3)
     vol_l = u.volume / 1e6
     return {"skin_volume_l": round(vol_l, 1), "mass_from_volume_kg": round(vol_l * 1.06, 1), "mass_kg": r.mass_kg}

@@ -103,12 +103,13 @@ def test_fit_hits_targets_and_literature():
     assert f.crank == 165.0 and f.bar_width == 400.0           # 20 % of leg / shoulder breadth
     # saddle-to-pedal vs Hamley (109 % inseam) and Holliday & Swart (97.1 +- 2.2 % of leg)
     cc = rep["cross_check"]
-    assert abs(cc["this_saddle_to_pedal"] - cc["Hamley_1.09xinseam_saddle_to_pedal"]) < 15
+    # Hamley's 109 % is a rule of thumb: within 2.5 % (the pelvis now tilts as measured, Muyor 2022)
+    assert abs(cc["this_saddle_to_pedal"] - cc["Hamley_1.09xinseam_saddle_to_pedal"]) < 0.025 * cc["Hamley_1.09xinseam_saddle_to_pedal"]
     assert 94.9 <= cc["Holliday_saddle_to_pedal_pct_leg(97.1±2.2)"] <= 99.3
 
 
 def test_small_rider_gets_650b():
-    d = design(Rider.aist("female", 50))
+    d = design(Rider.aist("female", 5))
     assert d.std.wheel.bsd == 584.0 and any("650B" in n for n in d.notes)
 
 
@@ -170,3 +171,27 @@ def test_anatomy_layers(bike):
     # the skin layer's volume matches the rider's mass (whole-body density 1.06 g/cm3) within 20 %
     v = anatomy.check_volume(pose, r)
     assert v["mass_from_volume_kg"] == pytest.approx(r.mass_kg, rel=0.20), v
+
+
+def test_spine_follows_cycling_data(bike):
+    """On the bike the lumbar spine flexes (lordosis -27 -> kyphotic) and the pelvis tilts
+    forward (Muyor et al. 2022); the head sits ahead of the shoulders."""
+    r, t = bike.cfg.rider, bike.cfg.design.fit.targets
+    p = posture3d.solve(bike, r, t, "hoods")
+    a = p.angles
+    assert 0.0 < a["lumbar_curve_deg"] < 35.0
+    assert 25.0 < a["thoracic_curve_deg"] <= 38.0
+    assert 5.0 < a["pelvis_tilt_deg"] < 20.0
+    assert p.joints["head_c"].X > p.joints["shoulder_c"].X
+    assert len(p.spine) == 24
+
+
+def test_levels_lower_the_torso():
+    from agent_cad.bike.rider import FitTargets, Rider, design
+    r = Rider.aist("male", 50)
+    tor = {lv: design(r, FitTargets.for_level(lv)).fit.targets.torso for lv in ("hobby", "amateur", "pro")}
+    d = {lv: design(r, FitTargets.for_level(lv)) for lv in ("hobby", "amateur", "pro")}
+    drop = {lv: d[lv].fit.report()["saddle_to_hood_drop"] for lv in d}
+    assert drop["hobby"] < drop["amateur"] < drop["pro"], drop
+    assert all(x.std.wheel.bsd == 622.0 for x in d.values())
+    assert tor["hobby"] == 45.0

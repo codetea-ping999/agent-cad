@@ -8,7 +8,7 @@ basis (see rider.py for the sources).
 from __future__ import annotations
 import math
 from build123d import Location
-from .rider import Rider, FitTargets, SIT_LOCAL, hip_xy, solve_torso, arm_ik, leg_cycle, kops_offset, _ang, _v
+from .rider import Rider, FitTargets, LEVELS, SIT_LOCAL, hip_xy, solve_torso, arm_ik, leg_cycle, kops_offset, _ang, _v
 from . import posture as posture3d
 from .drivetrain import ring_z
 
@@ -59,7 +59,9 @@ def checks(A, r: Rider, t: FitTargets = FitTargets()):
         _rule("kops", p["kops_mm"], t.kops_range,
               "クランク水平時、膝前面とペダル軸の前後差（KOPS。検証された基準ではないため ±20 mm の目安）",
               unit="mm"),
-        _rule("torso", p["torso_deg"], t.torso_range, "ブラケット把持時の体幹前傾 40–50°（フィットネス、Pruitt & Matheny 2006）"),
+        _rule("torso", p["torso_deg"], t.torso_range,
+              f"ブラケット把持時の体幹前傾 {t.torso_range[0]:g}–{t.torso_range[1]:g}°（{LEVELS[t.level]['label']}。"
+              "Pruitt & Matheny 2006：フィットネス 40–50°、レーシング 30–45°）"),
         _rule("shoulder", p["shoulder_deg"], t.shoulder_range, "体幹と上腕のなす角（推奨範囲の定説なし。Holliday 2021 実測 99–129°）"),
         _rule("hip_tdc", p["hip_min_deg"], (t.hip_min, None), "上死点の股関節角（体幹–大腿）の最小値。小さすぎると腹部圧迫・骨盤後傾"),
         {"rule": "ergo.leg_reach", "value": p["legs_reach"], "pass": p["legs_reach"],

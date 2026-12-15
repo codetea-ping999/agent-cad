@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from build123d import Location, Vector, Rot, Pos, Plane
 from .core import Assembly, Component, Bom, Port, compatible, MateError
 from .geometry import FrameGeometry, solve
+from .rider import HOOD_GRIP_UP
 from .standards import ROAD_DISC
 from . import frame as frame_mod, fork as fork_mod, headset, wheels, drivetrain as dt, fittings
 from ..parts import stem as stem_mod, handlebar as hb_mod
@@ -44,6 +45,7 @@ def config_for(r=None, targets=None, **kw) -> BikeConfig:
     t = targets or FitTargets()
     d = solve_design(r, t)
     std = replace(d.std, drive=replace(d.std.drive, crank_l=d.crank))
+    kw.setdefault("stem", d.stem)
     # finger span = reach + bar radius 11.9 + blade 14 must stay within the hand's reach (4 mm spare)
     reach = max(30.0, min(45.0, d.fit.lever_reach_max - 11.9 - 14.0 - 4.0))
     return BikeConfig(geometry=d.geometry, bar=d.bar, std=std, rider=r, design=d,
@@ -138,7 +140,7 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
                         Bom("", "STIレバー ブレーキブレード", False, standard="(レバーに含む)", mass_g=0.0),
                         {}, (0.15, 0.15, 0.16)), "cockpit")
         t_h, up_h = fittings._hood_axes(tang)
-        A.hood_points[nm] = pw.position + t_h * 25.0 + up_h * 38.0
+        A.hood_points[nm] = pw.position + t_h * 25.0 + up_h * HOOD_GRIP_UP
         # hand positions of the other postures (centre of the grip = on the bar axis)
         l0 = [s for s in segs if s.name == "L0"][0]
         l3 = [s for s in segs if s.name == "L3"][0]

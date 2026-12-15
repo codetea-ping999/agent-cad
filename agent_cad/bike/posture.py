@@ -21,27 +21,44 @@ flexion 145, cervical extension 50 deg. Coordinates: X forward, Z up, +Y = rider
 (right-hand drive after assembly._to_right_hand_drive), origin at the BB centre.
 """
 from __future__ import annotations
+import functools
 import math
 from dataclasses import dataclass, field
 from build123d import Vector, Location
-from .rider import Rider, FitTargets, SIT_LOCAL, hip_xy, arm_reach, pedal_xy, ankle_xy, foot_angle
+from .rider import Rider, FitTargets, SIT_LOCAL, PELVIS_K, hip_xy, arm_reach, pedal_xy, ankle_xy, foot_angle
 from .drivetrain import ring_z
 
 # posture name -> hand position on the bar, elbow flexion, torso range (deg above horizontal)
 POSTURES = {
-    "tops":  dict(hands="tops",  elbow=15.0, torso_range=(45.0, 65.0), label="上ハンドル（トップ）",
-                  basis="上体を起こした巡航・登坂。Pruitt & Matheny 2006 casual–fitness 寄り"),
-    "hoods": dict(hands="hoods", elbow=25.0, torso_range=(40.0, 50.0), label="ブラケット（設計姿勢）",
-                  basis="設計姿勢。フィットネス 40–50°（Pruitt & Matheny 2006）、肘 20–30°（Burt 2014）"),
-    "drops": dict(hands="drops", elbow=30.0, torso_range=(30.0, 45.0), label="下ハンドル（ドロップ）",
-                  basis="下り・スプリント。レーシング 30–45°（Pruitt & Matheny 2006）"),
-    "aero":  dict(hands="hoods", elbow=90.0, torso_range=(15.0, 35.0), label="エアロ（ブラケットで前腕水平）",
-                  basis="前腕を水平にした低い巡航姿勢。体幹 15–35° は目安（定説なし）"),
+    "tops":  dict(hands="tops",  elbow=15.0, torso_rel=(3.0, 15.0), label="上ハンドル（トップ）",
+                  basis="上体を起こした巡航・登坂"),
+    "hoods": dict(hands="hoods", elbow=25.0, torso_rel=(0.0, 0.0), label="ブラケット（設計姿勢）",
+                  basis="設計姿勢。肘 20–30°（Burt 2014）"),
+    "drops": dict(hands="drops", elbow=30.0, torso_rel=(-12.0, -3.0), label="下ハンドル（ドロップ）",
+                  basis="下り・スプリント。ブラケットより 8–10° 低い（PLOS ONE 2020, 15:e0237768）"),
+    "aero":  dict(hands="hoods", elbow=90.0, torso_rel=(-25.0, -12.0), label="エアロ（ブラケットで前腕水平）",
+                  basis="前腕を水平にした低い巡航姿勢（目安）"),
 }
-ROM = {"hip_flex": 125.0, "knee_flex": 130.0, "elbow_flex": 145.0, "neck_ext": 50.0}   # JOA/JARM reference ROM
+
+
+def torso_range(name, t):
+    lo, hi = t.torso_range
+    a, b = POSTURES[name]["torso_rel"]
+    return (lo + a, hi + b)
+
+
+ROM = {"hip_flex": 125.0, "knee_flex": 130.0, "elbow_flex": 145.0, "neck_ext": 50.0,
+       "trunk_flex": 45.0}            # JOA/JARM reference ROM (trunk = 胸腰部屈曲)
 GAZE_DOWN = 15.0          # line of sight below the horizon (road ~5 m ahead from eye height ~1.3 m)
 EYE_DOWN = 15.0           # normal line of sight below the Frankfurt plane (ISO 9241-5)
-THORACIC_EXT = 10.0       # extension the upper thoracic spine adds to the neck's
+# Spine in the sagittal plane, standing (Muyor et al. 2011 JSSM 10:355, 120 cyclists, and
+# 2022 Sensors 22:9346): lumbar lordosis -27, thoracic kyphosis 38 deg. On the bike the
+# lumbar spine flexes (to +15 in Muyor 2022) and the thoracic curve flattens slightly
+# (-2 to -13 deg, more with lower hands); the pelvis tilts forward (PELVIS_K of the lean).
+LORDOSIS, KYPHOSIS = -27.0, 38.0
+THORACIC_FLATTEN = 0.10              # thoracic curve change per degree of trunk flexion (negative)
+PROTRACTION = 45.0                   # scapular protraction when reaching to the bar, mm
+S1_DIR0 = 10.0                       # standing L5/S1 direction, deg forward of vertical
 
 
 def shoulder_half(r: Rider):
@@ -85,6 +102,7 @@ class Pose:
     frames: dict                       # pelvis / torso / head: (origin, x_fwd, y_left, z_up)
     angles: dict = field(default_factory=dict)
     crank_deg: float = 0.0
+    spine: list = field(default_factory=list)   # vertebral body centres L5 .. T1, C7 .. C1
 
 
 def _frame(origin: Vector, z: Vector, fwd_hint: Vector = Vector(1, 0, 0)):
@@ -98,6 +116,84 @@ def _rot_sagittal(v: Vector, deg: float) -> Vector:
     """Rotate v about +Y by deg (positive = pitch the top backward, i.e. extension)."""
     a = math.radians(deg)
     return Vector(v.X * math.cos(a) - v.Z * math.sin(a), v.Y, v.X * math.sin(a) + v.Z * math.cos(a))
+
+
+def _arc(p0, phi0, length, dphi, n):
+    """Points along a sagittal arc of constant curvature: start p0 (x, z), direction phi0
+    (deg forward of vertical), turning dphi over `length`; returns n+1 points and end phi."""
+    pts, (x, z), phi = [p0], p0, phi0
+    ds = length / (n * 8)
+    for i in range(n * 8):
+        ph = math.radians(phi + dphi * (i + 0.5) / (n * 8))
+        x, z = x + ds * math.sin(ph), z + ds * math.cos(ph)
+        if (i + 1) % 8 == 0:
+            pts.append((x, z))
+    return pts, phi0 + dphi
+
+
+def spine(r: Rider, hip, flex, pelvis_rot):
+    """Vertebral body centres S1 .. T1 for trunk flexion `flex` (deg, 0 = standing) with the
+    pelvis rotated `pelvis_rot` forward: (points, lumbar curve, thoracic curve, T1 direction)."""
+    k = r.stature / 1695.0
+    pr = math.radians(pelvis_rot)
+    s1_local = (-38.0 * k, 78.0 * k)                    # S1 body from the hip-joint centre, pelvis frame
+    s1 = (hip[0] + s1_local[0] * math.cos(pr) + s1_local[1] * math.sin(pr),
+          hip[1] - s1_local[0] * math.sin(pr) + s1_local[1] * math.cos(pr))
+    th_curve = KYPHOSIS - THORACIC_FLATTEN * flex
+    lum_curve = LORDOSIS + (flex - pelvis_rot) + THORACIC_FLATTEN * flex
+    lum, phi = _arc(s1, S1_DIR0 + pelvis_rot, 0.105 * r.stature * _SPINE_SCALE(r), lum_curve, 5)
+    tho, phi_t1 = _arc(lum[-1], phi, 0.165 * r.stature * _SPINE_SCALE(r), th_curve, 12)
+    return lum[1:] + tho[1:], lum_curve, th_curve, phi_t1
+
+
+@functools.lru_cache(maxsize=64)
+def _SPINE_SCALE(r):
+    """Scale the spine so that standing, T1 is ~75 mm behind and 25 mm above the shoulder
+    joint (T1 body vs glenohumeral centre, adult proportions)."""
+    k = r.stature / 1695.0
+    target = math.hypot(-75.0 * k, r.torso + 25.0 * k)
+    lo, hi = 0.5, 1.5
+    for _ in range(40):
+        m = (lo + hi) / 2
+        sc = m
+        lum, phi = _arc((-38.0 * k, 78.0 * k), S1_DIR0, 0.105 * r.stature * sc, LORDOSIS, 5)
+        tho, _ = _arc(lum[-1], phi, 0.165 * r.stature * sc, KYPHOSIS, 12)
+        if math.hypot(*tho[-1]) < target:
+            lo = m
+        else:
+            hi = m
+    return (lo + hi) / 2
+
+
+def solve_spine(r: Rider, hip, torso_deg):
+    """Trunk flexion that puts T1 where the thorax must be for the shoulder joints the arm
+    solution found: T1 keeps its standing offset to the shoulder joints, turned with the
+    trunk, less the scapular protraction of reaching forward (the shoulders slide ~45 mm
+    forward round the rib cage; PROTRACTION)."""
+    k = r.stature / 1695.0
+    pts0, _, _, _ = spine(r, (0.0, 0.0), 0.0, 0.0)
+    off = (pts0[-1][0], pts0[-1][1] - r.torso)                    # T1 - shoulder joint, standing
+    th = math.radians(torso_deg)
+    rot = math.radians(90.0 - torso_deg)                           # trunk turned forward
+    o = (off[0] * math.cos(rot) + off[1] * math.sin(rot), -off[0] * math.sin(rot) + off[1] * math.cos(rot))
+    prot = PROTRACTION * k * min(1.0, max(0.0, (90.0 - torso_deg) / 45.0))
+    n = (math.sin(th), -math.cos(th))                              # trunk's anterior direction
+    sh = (hip[0] + r.torso * math.cos(th), hip[1] + r.torso * math.sin(th))
+    tgt = (sh[0] + o[0] - n[0] * prot, sh[1] + o[1] - n[1] * prot)
+    want = math.degrees(math.atan2(tgt[1] - hip[1], tgt[0] - hip[0]))
+    lo, hi = -20.0, 110.0
+    for _ in range(50):
+        f = (lo + hi) / 2
+        pts, *_ = spine(r, hip, f, PELVIS_K * (90.0 - torso_deg))
+        a = math.degrees(math.atan2(pts[-1][1] - hip[1], pts[-1][0] - hip[0]))
+        if a > want:
+            lo = f
+        else:
+            hi = f
+    f = (lo + hi) / 2
+    pts, lum, tho, phi_t1 = spine(r, hip, f, PELVIS_K * (90.0 - torso_deg))
+    return {"pts": pts, "flex": f, "lumbar": lum, "thoracic": tho, "phi_t1": phi_t1,
+            "spinal_flex": (lum - LORDOSIS) + (tho - KYPHOSIS)}
 
 
 def _torso(r, sit, grip2, dy, elbow):
@@ -130,7 +226,7 @@ def solve(A, r: Rider, t: FitTargets = FitTargets(), name: str = "hoods", crank_
     grip2 = ((G["left"].X + G["right"].X) / 2, (G["left"].Z + G["right"].Z) / 2)
     shw = shoulder_half(r)
     torso, hip, sh = _torso(r, cp["sit"], grip2, abs(gy - shw), P["elbow"])
-    tilt = 0.5 * (90.0 - torso)
+    tilt = PELVIS_K * (90.0 - torso)
     J = {}
     hipc = Vector(hip[0], 0, hip[1])
     shc = Vector(sh[0], 0, sh[1])
@@ -164,20 +260,28 @@ def solve(A, r: Rider, t: FitTargets = FitTargets(), name: str = "hoods", crank_
         J.update({f"shoulder_{nm}": S, f"elbow_{nm}": E, f"wrist_{nm}": W, f"grip_{nm}": Gp,
                   f"grip_tan_{nm}": hands[nm][1]})
     # ----------------------------------------------------------- spine, neck and head
-    ox, oz = fr["torso"][1], fr["torso"][3]
-    T_len = (shc - hipc).length
-    J["c7"] = hipc + oz * (T_len + 0.027 * r.stature) - ox * (0.042 * r.stature)
-    need = (90.0 - torso) - (GAZE_DOWN - EYE_DOWN) - THORACIC_EXT
+    sp = solve_spine(r, hip, torso)
+    k = r.stature / 1695.0
+    vert = [Vector(x, 0, z) for x, z in sp["pts"]]                  # L5 .. T1
+    J["t1"] = vert[-1]
+    # neck: the cervical spine leaves T1 along the thoracic direction and extends so the head
+    # is upright for the line of sight; beyond the JOA 50 deg the head tips forward (gaze lower)
+    phi_t1_stand = S1_DIR0 + LORDOSIS + KYPHOSIS
+    head_pitch = GAZE_DOWN - EYE_DOWN                               # 0: Frankfurt plane level
+    need = sp["phi_t1"] - phi_t1_stand - head_pitch
     neck = min(max(need, 0.0), ROM["neck_ext"])
-    head_up = _rot_sagittal(oz, neck + THORACIC_EXT)          # pitch the head back from the trunk axis
-    neck_dir = (oz * 0.35 + head_up * 0.65).normalized()
-    J["occiput"] = J["c7"] + neck_dir * (0.062 * r.stature)    # C7 -> skull base (cervical spine ~105 mm)
+    phi_head = sp["phi_t1"] - (phi_t1_stand + neck)                 # head axis from vertical (+ = tipped forward)
+    cerv, _ = _arc((J["t1"].X, J["t1"].Z), sp["phi_t1"], 0.064 * r.stature, phi_head - sp["phi_t1"], 7)
+    cv = [Vector(x, 0, z) for x, z in cerv[1:]]                     # C7 .. C1
+    J["c7"], J["occiput"] = cv[0], cv[-1] + Vector(math.sin(math.radians(phi_head)), 0,
+                                                    math.cos(math.radians(phi_head))) * (12 * k)
+    head_up = Vector(math.sin(math.radians(phi_head)), 0, math.cos(math.radians(phi_head)))
     fr["head"] = _frame(J["occiput"], head_up, Vector(1, 0, 0))
     hx = fr["head"][1]
-    J["head_c"] = J["occiput"] + head_up * (0.055 * r.stature) + hx * (0.012 * r.stature)
+    J["head_c"] = J["occiput"] + head_up * (0.046 * r.stature) + hx * (0.016 * r.stature)
     J["eye"] = J["occiput"] + head_up * (0.045 * r.stature) + hx * (0.058 * r.stature)
     # ----------------------------------------------------------- angles over a crank revolution
-    pose = Pose(name, J, fr, crank_deg=crank_deg)
+    pose = Pose(name, J, fr, crank_deg=crank_deg, spine=vert + cv)
     cyc = [solve_leg(r, t, cp, hip, th) for th in range(0, 360, 5)]
     knee_flex = [c["knee_flex"] for c in cyc]
     trunk = shc - hipc
@@ -199,6 +303,8 @@ def solve(A, r: Rider, t: FitTargets = FitTargets(), name: str = "hoods", crank_
     pose.angles = {"torso_deg": torso, "pelvis_tilt_deg": tilt, "elbow_deg": max(elbow), "shoulder_deg": min(shoulder),
                    "knee_bdc_deg": min(knee_flex), "knee_tdc_deg": max(knee_flex), "trunk_thigh_min_deg": trunk_thigh,
                    "hip_flex_max_deg": hip_flex, "neck_ext_need_deg": max(need, 0.0), "neck_ext_deg": neck,
+                   "spinal_flex_deg": sp["spinal_flex"], "lumbar_curve_deg": sp["lumbar"],
+                   "thoracic_curve_deg": sp["thoracic"],
                    "forearm_slope_deg": forearm_slope, "knee_arm_gap_mm": gap,
                    "hand_width_mm": 2 * gy, "shoulder_width_mm": 2 * shw}
     return pose
@@ -231,14 +337,16 @@ def rules(A, r: Rider, t: FitTargets = FitTargets()):
         a = p.angles
         design = nm == "hoods"
         out += [
-            _rule(f"{nm}.torso", a["torso_deg"], P["torso_range"], f"{P['label']}：体幹前傾。{P['basis']}",
+            _rule(f"{nm}.torso", a["torso_deg"], torso_range(nm, t), f"{P['label']}：体幹前傾。{P['basis']}",
                   warn_only=not design),
+            _rule(f"{nm}.spinal_flex", a["spinal_flex_deg"], (None, ROM["trunk_flex"]),
+                  "腰椎・胸椎の屈曲（立位から）≤ 45°（胸腰部屈曲の参考可動域）。骨盤前傾は含まない", warn_only=True),
             _rule(f"{nm}.hip_flex", a["hip_flex_max_deg"], (None, ROM["hip_flex"]),
                   "上死点の股関節屈曲（骨盤–大腿）≤ 125°（日整会・日リハ医学会 参考可動域）"),
             _rule(f"{nm}.knee_tdc", a["knee_tdc_deg"], (None, ROM["knee_flex"]), "上死点の膝屈曲 ≤ 130°（同 参考可動域）"),
             _rule(f"{nm}.elbow", a["elbow_deg"], (None, ROM["elbow_flex"]), "肘屈曲 ≤ 145°（同 参考可動域）"),
             _rule(f"{nm}.neck_ext", a["neck_ext_need_deg"], (None, ROM["neck_ext"]),
-                  "前方 5 m の路面を見るのに要る頸椎伸展 ≤ 50°（参考可動域）。超過分は視線を下げて補う",
+                  "前方 5 m の路面を見るのに要る頸椎伸展（立位から）≤ 50°（参考可動域）。超過分は視線を下げて補う",
                   warn_only=True),
             _rule(f"{nm}.knee_arm_gap", a["knee_arm_gap_mm"], (0.0, None),
                   "クランク一回転中の膝と腕（上腕・前腕）の皮膚どうしの隙間", unit="mm", warn_only=not design),

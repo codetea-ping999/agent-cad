@@ -141,6 +141,25 @@ class FitTargets:
     cranks: tuple = (160.0, 165.0, 170.0, 172.5, 175.0)
     bar_widths: tuple = (360.0, 380.0, 400.0, 420.0, 440.0)    # AC-1302 family (shared tools; 360 added 2026-12-14)
     lever_reach_k: float = 0.42       # finger reach from the drop to the blade <= k x hand length
+    level: str = "hobby"              # riding level (LEVELS): sets the design torso lean
+
+    @staticmethod
+    def for_level(level: str = "hobby", **kw) -> "FitTargets":
+        L = LEVELS[level]
+        return FitTargets(torso=L["torso"], torso_range=L["torso_range"], shoulder=L["shoulder"], level=level, **kw)
+
+
+# Riding level -> torso lean on the hoods (deg above horizontal). Pruitt & Matheny 2006:
+# fitness 40-50, racing 30-45; recreational riders sit ~5 deg more upright than
+# professionals on the same grip (PLOS ONE 2020, 15:e0237768). Racers reach further: trunk to
+# upper-arm angle measured 112 +- 7 deg in competitive riders (Holliday & Swart 2021).
+# Racers run longer, steeper (inverted) stems to get the bar low: stem = (length, angle).
+# Only 90 mm / 6 deg is released (AC-1001); the others are dimension variants of it.
+LEVELS = {
+    "hobby":   dict(torso=45.0, torso_range=(40.0, 50.0), shoulder=80.0, stem=(90.0, 6.0), label="ホビーライダー（フィットネス）"),
+    "amateur": dict(torso=40.0, torso_range=(35.0, 45.0), shoulder=83.0, stem=(100.0, 10.0), label="アマチュアレーサー"),
+    "pro":     dict(torso=35.0, torso_range=(30.0, 40.0), shoulder=86.0, stem=(110.0, 17.0), label="選手（ロードレース）"),
+}
 
 
 # ------------------------------------------------------------------------------ geometry
@@ -192,8 +211,15 @@ def ankle_xy(r: Rider, t: FitTargets, pedal, theta_deg):
     return (ball[0] - fwd[0] * r.ankle_to_ball + up[0] * r.ankle, ball[1] - fwd[1] * r.ankle_to_ball + up[1] * r.ankle)
 
 
+# Share of the trunk's forward lean taken by the pelvis (the rest by the lumbar spine).
+# Muyor et al. 2022 (Sensors 22:9346, 12 competitive cyclists, Optitrack): sacral tilt
+# 15.1 -> 27.8 deg (+12.7) while the lumbar curve went from -26.8 (lordosis) to +15.1
+# (flexion, +41.9) and the thoracic curve 37.7 -> 35.8: pelvis ~0.24 of the total.
+PELVIS_K = 0.24
+
+
 def hip_xy(r: Rider, sit, torso_deg):
-    tilt = math.radians(0.5 * (90.0 - torso_deg))   # pelvis rolls forward with the torso
+    tilt = math.radians(PELVIS_K * (90.0 - torso_deg))   # pelvis rolls forward with the torso
     return (sit[0] + r.pelvis_r * math.sin(tilt), sit[1] + r.pelvis_r * math.cos(tilt))
 
 
@@ -346,9 +372,13 @@ def solve_fit(r: Rider = Rider(), t: FitTargets = FitTargets()) -> Fit:
 
 
 # ------------------------------------------------------------------------------ cockpit / frame
+HOOD_GRIP_UP = 22.0
+
+
 def hood_offset(bar_params):
-    """Hood grip point relative to the bar clamp centre (bar frame = world, bar level):
-    on top of the lever hood, 25 mm along the bar from the lever's band (see fittings.lever)."""
+    """Hood grip point relative to the bar clamp centre (bar frame = world, bar level): the
+    centre of the hand wrapped round the lever hood, 25 mm along the bar from the lever's band
+    and HOOD_GRIP_UP above the bar axis (the hood top is 38 mm up; see fittings.lever)."""
     from ..parts import handlebar as hb
     b2 = [s for s in hb.path(bar_params, 1) if s.name == "B2"][0]
     p, tg = b2.point(8.0)
@@ -356,7 +386,7 @@ def hood_offset(bar_params):
     n = math.hypot(tx, tz)
     tx, tz = tx / n, tz / n
     ux, uz = -tz, tx
-    return (p[0] + 25.0 * tx + 38.0 * ux, p[2] + 25.0 * tz + 38.0 * uz), p[1]
+    return (p[0] + 25.0 * tx + HOOD_GRIP_UP * ux, p[2] + 25.0 * tz + HOOD_GRIP_UP * uz), p[1]
 
 
 SIT_LOCAL = (-30.0, 44.0)     # sit point in the saddle frame (rail clamp origin): fittings.saddle
@@ -374,6 +404,7 @@ class Design:
     post_setback: float
     notes: list = field(default_factory=list)
     std: object = None        # RoadStandards with this rider's wheel and crank
+    stem: object = None       # StemParams (level preset)
 
     def report(self):
         g = self.geometry
@@ -381,7 +412,7 @@ class Design:
                                                   "seat_angle": round(g.seat_angle, 2),
                                                   "seat_tube_c_top": round(g.seat_tube_c_top, 1),
                                                   "top_tube_drop": round(g.top_tube_drop, 1)},
-                "cockpit": {"stem_length": g.stem_length, "spacers": self.spacer, "post_setback": self.post_setback, "bar_width": self.bar.width,
+                "cockpit": {"stem_length": g.stem_length, "stem_angle": g.stem_angle, "spacers": self.spacer, "post_setback": self.post_setback, "bar_width": self.bar.width,
                             "crank": self.crank}, "saddle_rail_offset_mm": round(self.rail_offset, 1),
                 "wheel_bsd": self.std.wheel.bsd, "notes": self.notes}
 
@@ -405,21 +436,28 @@ def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=Non
     std = std or ROAD_DISC
     errors = []
     lo, hi = t.torso_range
-    for torso in (t.torso, min(t.torso + 2.5, hi), hi):
-        for bsd in (std.wheel.bsd, WHEEL_650B):
-            st = std if bsd == std.wheel.bsd else replace(std, wheel=replace(std.wheel, bsd=bsd))
-            dz = (std.wheel.tyre_od - st.wheel.tyre_od) / 2       # same BB height and crown clearance
-            b = replace(base, bb_drop=base.bb_drop - dz, fork_a2c=base.fork_a2c - dz)
-            try:
-                d = _design(r, replace(t, torso=torso), b, stem, bar, st, post_setbacks, ht_min, seat_angle_range)
-            except ValueError as e:
-                errors.append(f"torso {torso}° / BSD {bsd:.0f}: {e}")
-                continue
-            if bsd != std.wheel.bsd:
-                d.notes.insert(0, f"700C ではヘッドチューブが {ht_min:.0f} mm 未満になるため 650B（ISO 584）を採用")
-            if torso != t.torso:
-                d.notes.insert(0, f"前傾を {t.torso:.0f}° から {torso:.1f}° に起こした（範囲内）")
-            return d
+    if stem is None:
+        from ..parts.stem import StemParams
+        ln, ang = LEVELS[t.level]["stem"]
+        stem = StemParams(length=ln, angle_deg=ang)
+    torsos = [x for x in (t.torso, t.torso + 2.5, t.torso + 5.0, hi) if x <= hi]
+    # racers raise the torso before going to small wheels; fitness riders keep their posture
+    order = ([(tor, b) for b in (std.wheel.bsd, WHEEL_650B) for tor in torsos] if t.level != "hobby" else
+             [(tor, b) for tor in torsos for b in (std.wheel.bsd, WHEEL_650B)])
+    for torso, bsd in order:
+        st = std if bsd == std.wheel.bsd else replace(std, wheel=replace(std.wheel, bsd=bsd))
+        dz = (std.wheel.tyre_od - st.wheel.tyre_od) / 2       # same BB height and crown clearance
+        b = replace(base, bb_drop=base.bb_drop - dz, fork_a2c=base.fork_a2c - dz)
+        try:
+            d = _design(r, replace(t, torso=torso), b, stem, bar, st, post_setbacks, ht_min, seat_angle_range)
+        except ValueError as e:
+            errors.append(f"torso {torso}° / BSD {bsd:.0f}: {e}")
+            continue
+        if bsd != std.wheel.bsd:
+            d.notes.insert(0, f"700C ではヘッドチューブが {ht_min:.0f} mm 未満になるため 650B（ISO 584）を採用")
+        if torso != t.torso:
+            d.notes.insert(0, f"前傾を {t.torso:.0f}° から {torso:.1f}° に起こした（範囲内）")
+        return d
     raise ValueError(f"{r.name}: 解なし -- " + " / ".join(errors))
 
 
@@ -512,4 +550,6 @@ def _design(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range)
         notes.append(f"スタンドオーバー確保のためトップチューブ傾斜 {drop:.0f} mm")
     g = replace(g, top_tube_drop=drop, seat_tube_c_top=max(round(st_top / 5) * 5, round(st_min / 5) * 5),
                 saddle_height=along + 42.0)
-    return Design(fit, g, bar, fit.crank, spacer, clamp, rail, post_setback, notes, std)
+    if (stem.length, stem.angle_deg) != (90.0, 6.0):
+        notes.append(f"ステム {stem.length:.0f} mm・{stem.angle_deg:.0f}°（AC-1001 の寸法違い、未出図）")
+    return Design(fit, g, bar, fit.crank, spacer, clamp, rail, post_setback, notes, std, stem)
