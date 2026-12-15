@@ -93,10 +93,15 @@ def checks(A, r: Rider, t: FitTargets = FitTargets()):
     # every riding posture (tops / hoods / drops / aero): range of motion and comfort, in 3D
     prules, poses = posture3d.rules(A, r, t)
     out += prules
+    # loads from the postures: hands, braking pitch-over, sight line under the helmet/eyewear
+    from . import loads
+    lrules, lrep = loads.rules(A, r, poses)
+    out += lrules
     return {"rules": out, "posture": {k_: (round(v, 1) if isinstance(v, float) else v) for k_, v in p.items()
                                       if k_ in ("torso_deg", "shoulder_deg", "knee_bdc_deg", "knee_tdc_deg",
                                                 "hip_min_deg", "kops_mm")},
             "postures": {nm: {k_: round(v, 1) for k_, v in ps.angles.items()} for nm, ps in poses.items()},
+            "loads": lrep,
             "pass": all(o["pass"] for o in out)}
 
 

@@ -31,8 +31,21 @@ def run_one(sex, pct):
             "saddle_bb_to_sit": d["fit"]["saddle_height_bb_to_sit"],
             "saddle_to_hood_reach": d["fit"]["saddle_to_hood_reach"],
             "saddle_to_hood_drop": d["fit"]["saddle_to_hood_drop"],
-            **{f"ergo_{k_}": v for k_, v in er.items()}, "mass_kg": round(A.mass_g() / 1000, 2),
+            **{f"ergo_{k_}": v for k_, v in er.items()},
+            **_loads(res["ergonomics"]), "mass_kg": round(A.mass_g() / 1000, 2),
             "notes": " / ".join(d["notes"]), "fails": fails, "warns": warns, "pass": res["pass"]}
+
+
+def _loads(e):
+    L, P = e["loads"], e["postures"]
+    return {"hands_pct_hoods": L["hands"]["hoods"]["hands_pct_bw"],
+            "hip_torque_hoods_Nm": L["hands"]["hoods"]["hip_torque_Nm"],
+            "hip_torque_aero_Nm": L["hands"]["aero"]["hip_torque_Nm"],
+            "brake_lift_g": L["braking"]["hoods"]["lift_decel_g"],
+            "rear_pct_at_0_5g": L["braking"]["hoods"]["rear_pct_at"]["pct"],
+            "aero_upgaze_horizon": L["sight"]["aero"]["upgaze_need_deg"]["horizon"],
+            "wrist_ext_hoods": P["hoods"]["wrist_ext_deg"],
+            "hood_yaw_neutral": P["hoods"]["hood_yaw_neutral_deg"]}
 
 
 def main(argv=None):

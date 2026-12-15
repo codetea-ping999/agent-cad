@@ -227,3 +227,34 @@ def test_tube_set_scales_with_size():
     assert od[("male", 50)].dt_od == pytest.approx(ref.dt_od, abs=0.2)
     assert od[("male", 5)].dt_od < od[("male", 50)].dt_od < od[("male", 95)].dt_od
     assert od[("male", 5)].dt_od > 0.95 * ref.dt_od          # strength floor
+
+
+def test_loads_hands_braking_sight(bike):
+    """Hand load, braking pitch-over and sight line (aero-position coaching checks)."""
+    from agent_cad.bike import posture, loads
+    from agent_cad.bike.rider import FitTargets
+    r = bike.cfg.rider
+    poses = {nm: posture.solve(bike, r, FitTargets(), nm) for nm in ("hoods", "drops", "aero")}
+    segs = loads.segments(poses["hoods"], r)
+    assert abs(sum(m for _, m, _ in segs) - r.mass_kg) < 0.05 * r.mass_kg    # de Leva fractions ~100 %
+    h = {nm: loads.hand_load(p, r) for nm, p in poses.items()}
+    assert 10 < h["hoods"]["hands_pct_bw"] < 30
+    assert h["aero"]["hip_torque_Nm"] > h["hoods"]["hip_torque_Nm"]           # lower trunk -> more torque
+    b = loads.braking(bike, poses["hoods"], r)
+    assert 55 < b["rear_static_pct"] < 65                                     # road bikes ~40/60
+    assert 0.5 < b["lift_decel_g"] < 0.8 and b["limited_by"] == "pitch-over"
+    s = loads.sight(bike, poses["aero"])
+    assert s["upgaze_need_deg"]["horizon"] >= s["upgaze_need_deg"]["road_10m"]
+    assert s["margin_deg"]["horizon_vs_helmet"] > 0
+    a = poses["hoods"].angles                                                  # wrist seen from above
+    assert abs(a["wrist_ext_deg"]) < 15 and abs(a["hood_yaw_neutral_deg"] - a["wrist_ext_deg"]) < 1e-9
+
+
+def test_hood_inward_angle_straightens_wrist():
+    from agent_cad.bike import fittings
+    from build123d import Vector
+    t0, _ = fittings._hood_axes(Vector(1, 0, -0.1), side=1)
+    t4, up = fittings._hood_axes(Vector(1, 0, -0.1), side=1, yaw_deg=4.0)
+    assert t4.Y < 0 and abs(t0.Y) < 1e-9                 # nose turned toward the centre (+Y side -> -Y)
+    assert abs(math.degrees(math.acos(min(1.0, t0.dot(t4)))) - 4.0) < 1e-6
+    assert abs(t4.dot(up)) < 1e-9
