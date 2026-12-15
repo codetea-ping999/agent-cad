@@ -10,7 +10,8 @@ Ergonomic design order (the rider fixes the contact points, the frame follows):
    (hood grip) from target joint angles, using a planar link model of the rider:
    knee flexion 25-35 deg at bottom dead centre (Holmes 1994 et al., the only "scientifically
    based" fit rule per Holliday & Swart 2021), knee over pedal spindle (KOPS) at 3 o'clock,
-   torso 40-50 deg on the hoods ("fitness" range, Pruitt & Matheny 2006), shoulder ~90 deg,
+   torso (back angle) 50 deg and hip-shoulder-elbow 69 deg on the hoods (Retül ranges,
+   calibrated on production frames -- see LEVELS),
    elbow 20-30 deg flexed (Burt 2014). Crank length 20 % of leg length (Martin & Spirduso
    2001), bar width = shoulder (biacromial) breadth, brake-lever reach from hand length.
 3. Frame -- ``design`` -- stack, reach, seat angle, seat-tube length, top-tube slope (for
@@ -127,10 +128,10 @@ class FitTargets:
     knee_range: tuple = (25.0, 35.0)
     kops: float = 0.0                 # anterior knee ahead of the pedal spindle at 3 o'clock, mm
     kops_range: tuple = (-20.0, 20.0)
-    torso: float = 45.0               # torso above horizontal, hands on hoods (40-50 fitness)
-    torso_range: tuple = (40.0, 50.0)
-    shoulder: float = 80.0            # torso-to-upper-arm angle (no validated range; Holliday 2021: 112±7 racers)
-    shoulder_range: tuple = (75.0, 115.0)
+    torso: float = 50.0               # back angle (hip-shoulder line above horizontal), hands on hoods
+    torso_range: tuple = (45.0, 55.0)
+    shoulder: float = 69.0            # hip-shoulder-elbow angle (Retül "shoulder angle to elbow")
+    shoulder_range: tuple = (60.0, 70.0)
     elbow: float = 25.0               # flexion (Burt 2014: 20-30 on the hoods)
     elbow_range: tuple = (15.0, 30.0)
     hip_min: float = 50.0             # min torso-thigh angle at TDC (Burt 2014: 55-65 road; >= 50 accepted)
@@ -146,7 +147,8 @@ class FitTargets:
     @staticmethod
     def for_level(level: str = "hobby", **kw) -> "FitTargets":
         L = LEVELS[level]
-        return FitTargets(torso=L["torso"], torso_range=L["torso_range"], shoulder=L["shoulder"], level=level, **kw)
+        return FitTargets(torso=L["torso"], torso_range=L["torso_range"], shoulder=L["shoulder"],
+                          shoulder_range=L["shoulder_range"], level=level, **kw)
 
 
 # Riding level -> torso lean on the hoods (deg above horizontal). Pruitt & Matheny 2006:
@@ -155,10 +157,21 @@ class FitTargets:
 # upper-arm angle measured 112 +- 7 deg in competitive riders (Holliday & Swart 2021).
 # Racers run longer, steeper (inverted) stems to get the bar low: stem = (length, angle).
 # Only 90 mm / 6 deg is released (AC-1001); the others are dimension variants of it.
+# Calibration (2026-12-15, user-approved): the hobby targets are set from two independent sources.
+# Retül (Specialized's fit system) defines back angle = hip-shoulder line vs horizontal, recommended
+# 50-65 (measured 50 +- 8, Branco et al. 2022) and shoulder angle to elbow = hip-shoulder-elbow,
+# recommended 60-70 (Scoz et al. 2021). This model's rider placed on seven production race frames
+# sized for 169.5 cm (benchmark.py: Specialized, BMC, Giant, Felt, Cannondale x2, Trek) sits at
+# torso 48-50 / shoulder 67-69. The former 45 / 80 lay outside both and gave reach +78 mm.
+# Amateur / pro keep their earlier values: not yet calibrated (the model reads the torso high for
+# low positions -- open item).
 LEVELS = {
-    "hobby":   dict(torso=45.0, torso_range=(40.0, 50.0), shoulder=80.0, stem=(90.0, 6.0), label="ホビーライダー（フィットネス）"),
-    "amateur": dict(torso=40.0, torso_range=(35.0, 45.0), shoulder=83.0, stem=(100.0, 10.0), label="アマチュアレーサー"),
-    "pro":     dict(torso=35.0, torso_range=(30.0, 40.0), shoulder=86.0, stem=(110.0, 17.0), label="選手（ロードレース）"),
+    "hobby":   dict(torso=50.0, torso_range=(45.0, 55.0), shoulder=69.0, shoulder_range=(60.0, 70.0), stem=(90.0, 6.0),
+                    label="ホビーライダー（フィットネス）"),
+    "amateur": dict(torso=40.0, torso_range=(35.0, 45.0), shoulder=83.0, shoulder_range=(75.0, 115.0), stem=(100.0, 10.0),
+                    label="アマチュアレーサー"),
+    "pro":     dict(torso=35.0, torso_range=(30.0, 40.0), shoulder=86.0, shoulder_range=(75.0, 115.0), stem=(110.0, 17.0),
+                    label="選手（ロードレース）"),
 }
 
 
@@ -424,7 +437,8 @@ BAR_CLAMP_ZONE = {360.0: 80.0, 380.0: 100.0}
 
 
 def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=None, bar=None, std=None,
-           post_setbacks=(20.0, 25.0, 0.0), ht_min=95.0, seat_angle_range=(72.0, 75.0)) -> Design:
+           post_setbacks=(20.0, 25.0, 0.0), ht_min=95.0, seat_angle_range=(72.0, 75.0),
+           proportional=True) -> Design:
     """Solve the frame and cockpit for rider r: contact points first, frame after.
 
     A short rider on 700C wheels can need a head tube shorter than the bearings allow (the
@@ -440,6 +454,8 @@ def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=Non
         from ..parts.stem import StemParams
         ln, ang = LEVELS[t.level]["stem"]
         stem = StemParams(length=ln, angle_deg=ang)
+    if proportional:
+        return _proportional(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range)
     torsos = [x for x in (t.torso, t.torso + 2.5, t.torso + 5.0, hi) if x <= hi]
     # racers raise the torso before going to small wheels; fitness riders keep their posture
     order = ([(tor, b) for b in (std.wheel.bsd, WHEEL_650B) for tor in torsos] if t.level != "hobby" else
@@ -459,6 +475,81 @@ def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=Non
             d.notes.insert(0, f"前傾を {t.torso:.0f}° から {torso:.1f}° に起こした（範囲内）")
         return d
     raise ValueError(f"{r.name}: 解なし -- " + " / ".join(errors))
+
+
+# ------------------------------------------------------------------------------ size-proportional design
+# Production practice (benchmark.py, 2026-12-15), applied size by size:
+# - Cannondale / Felt / Specialized change head angle and fork offset with size and keep the trail
+#   (BMC keeps 63 mm on every size); makers' median trail is 57 mm. The head angle follows the
+#   makers' regression on stack (70.7 deg at 470 -> 73.2 deg at 600).
+# - Makers keep frame reach on one line of stack (SD 3.6 mm) and fit the rider with the stem:
+#   Tarmac SL8 70 -> 110 mm, BMC 90 -> 120 mm. Same here for the hobby level (the level
+#   calibrated on those frames); racers keep their level stem.
+# - Makers stay on 700C down to the smallest size (EVO 44: 144-154 cm riders): every torso
+#   in range is tried on 700C before 650B.
+TRAIL_TARGET = 57.0
+FORK_OFFSETS = (43.0, 45.0, 47.0, 50.0, 53.0, 55.0)
+STEM_LENGTHS = (70.0, 80.0, 90.0, 100.0, 110.0)
+HTA_RANGE = (70.5, 73.5)
+
+
+def market_head_angle(stack):
+    from .benchmark import head_angle_at_stack
+    return min(max(round(head_angle_at_stack(stack), 1), HTA_RANGE[0]), HTA_RANGE[1])
+
+
+def offset_for_trail(head_angle, wheel_r, target=TRAIL_TARGET):
+    a = math.radians(head_angle)
+    return min(FORK_OFFSETS, key=lambda o: abs((wheel_r * math.cos(a) - o) / math.sin(a) - target))
+
+
+def _proportional(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range) -> Design:
+    from ..parts.stem import StemParams
+    from .benchmark import reach_at_stack
+    lo, hi = t.torso_range
+    # the top of the range is left out: the built bike re-solves the posture and lands a little off
+    torsos = [x for x in (t.torso, t.torso + 2.5, t.torso + 5.0) if x < hi]
+    stems = ([replace(stem, length=L) for L in STEM_LENGTHS] if t.level == "hobby" else [stem])
+    errors = []
+    for bsd in (std.wheel.bsd, WHEEL_650B):
+        st = std if bsd == std.wheel.bsd else replace(std, wheel=replace(std.wheel, bsd=bsd))
+        dz = (std.wheel.tyre_od - st.wheel.tyre_od) / 2
+        wr = st.wheel.tyre_od / 2
+        for torso in torsos:
+            tt = replace(t, torso=torso)
+            best = None
+            for sp in stems:
+                g = replace(base, bb_drop=base.bb_drop - dz, fork_a2c=base.fork_a2c - dz)
+                try:
+                    d = None
+                    for _ in range(3):           # head angle depends on stack, stack (weakly) on head angle
+                        d = _design(r, tt, g, sp, bar, st, post_setbacks, ht_min, seat_angle_range)
+                        ha = market_head_angle(d.geometry.stack)
+                        if abs(ha - g.head_angle) < 0.05:
+                            break
+                        g = replace(g, head_angle=ha, fork_offset=offset_for_trail(ha, wr))
+                        d = None
+                    if d is None:
+                        d = _design(r, tt, g, sp, bar, st, post_setbacks, ht_min, seat_angle_range)
+                except ValueError as e:
+                    errors.append(f"torso {torso}° / BSD {bsd:.0f} / stem {sp.length:.0f}: {e}")
+                    continue
+                err = d.geometry.reach - reach_at_stack(d.geometry.stack)[0]
+                if best is None or abs(err) < abs(best[0]):
+                    best = (err, d)
+            if best is None:
+                continue
+            d = best[1]
+            g = d.geometry
+            d.notes.insert(0, f"サイズ別設計：ヘッド角 {g.head_angle:.1f}°・フォークオフセット {g.fork_offset:.0f} mm"
+                              f"（トレール目標 {TRAIL_TARGET:.0f} mm）、ステム {g.stem_length:.0f} mm"
+                              f"（リーチは市販車のスタック–リーチ線に対し {best[0]:+.0f} mm）")
+            if bsd != std.wheel.bsd:
+                d.notes.insert(0, f"700C では前傾を範囲内で起こしてもヘッドチューブが {ht_min:.0f} mm 未満のため 650B（ISO 584）を採用")
+            if torso != t.torso:
+                d.notes.insert(0, f"前傾を {t.torso:.0f}° から {torso:.1f}° に起こした（範囲内）")
+            return d
+    raise ValueError(f"{r.name}: 解なし -- " + " / ".join(errors[-6:]))
 
 
 def _design(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range) -> Design:
@@ -535,7 +626,8 @@ def _design(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range)
     tt_head_z = stack - base.tt_head_offset * math.sin(ha)
     # standover: top-tube top at mid-length + sole <= crotch - margin; slope the top tube if needed
     bb_h = std.wheel.tyre_od / 2 - base.bb_drop
-    tt_od = 34.9
+    from .frame import TUBE_OD_RANGE
+    tt_od = TUBE_OD_RANGE["tt"][1]          # largest top tube of the size run (frame.proportional_params)
     allowed = r.crotch_h + t.shoe_sole - t.standover_min - bb_h - tt_od / 2   # max tt axis z at mid
     drop = base.top_tube_drop
     for _ in range(60):

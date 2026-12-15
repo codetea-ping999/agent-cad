@@ -5,6 +5,7 @@ Purchased parts (calipers, levers, saddle) are envelopes with the correct mounti
 interface only.
 """
 from __future__ import annotations
+import math
 from build123d import (Plane, Cylinder, Box, Pos, Align, Location, Vector, RectangleRounded, loft)
 
 C3 = (Align.CENTER, Align.CENTER, Align.MIN)
@@ -31,10 +32,14 @@ def caliper(mount_world: Location, axle_world: Vector, rotor_y: float, rotor_r: 
     return body + foot - slot
 
 
-def lever(bar_pt: Vector, tangent: Vector, side: int):
+def lever(bar_pt: Vector, tangent: Vector, side: int, yaw_deg: float = 0.0):
     """Road shift/brake lever body on the hood: clamp band on the bar and the hood forward of
-    it. The blade is a separate part (lever_blade) so its gap to the bar is checked."""
-    t, up = _hood_axes(tangent)
+    it. The blade is a separate part (lever_blade) so its gap to the bar is checked.
+
+    yaw_deg turns the hood's nose toward the bike's centre about the hood's up axis (an
+    "inward-angled" hood, as on current Shimano road levers): the hand on the hood then
+    lines up better with the forearm, which comes in from the elbow (see posture.wrist)."""
+    t, up = _hood_axes(tangent, side, yaw_deg)
     org = bar_pt + up * 13.0
     pl = Plane(origin=org, x_dir=t, z_dir=up)
     hood = pl * Pos(30, 0, 8) * Box(64, 28, 34, align=CC)
@@ -42,15 +47,22 @@ def lever(bar_pt: Vector, tangent: Vector, side: int):
     return hood + band
 
 
-def _hood_axes(tangent: Vector):
+def _hood_axes(tangent: Vector, side: int = 1, yaw_deg: float = 0.0):
+    """Hood axes (forward along the hood, up) from the bar tangent at the clamp. `side` is
+    the side as built (+1 = +Y); yaw turns the forward axis toward Y = 0."""
     t = Vector(tangent.X, 0, tangent.Z).normalized() if abs(tangent.Y) < 0.99 else Vector(1, 0, 0)
-    up = Vector(-t.Z, 0, t.X) if t.X >= 0 else Vector(t.Z, 0, -t.X)
+    if t.X < 0:
+        t = -t
+    up = Vector(-t.Z, 0, t.X)
+    if yaw_deg:
+        a = math.radians(yaw_deg)
+        t = (t * math.cos(a) + Vector(0, -side, 0) * math.sin(a)).normalized()   # rotate about `up`
     return t, up
 
 
-def blade_top(bar_pt: Vector, tangent: Vector) -> Vector:
+def blade_top(bar_pt: Vector, tangent: Vector, side: int = 1, yaw_deg: float = 0.0) -> Vector:
     """Pivot end of the brake blade: the front underside of the hood."""
-    t, up = _hood_axes(tangent)
+    t, up = _hood_axes(tangent, side, yaw_deg)
     return bar_pt + t * 58.0 + up * 2.0
 
 

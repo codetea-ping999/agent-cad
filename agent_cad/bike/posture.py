@@ -306,8 +306,38 @@ def solve(A, r: Rider, t: FitTargets = FitTargets(), name: str = "hoods", crank_
                    "spinal_flex_deg": sp["spinal_flex"], "lumbar_curve_deg": sp["lumbar"],
                    "thoracic_curve_deg": sp["thoracic"],
                    "forearm_slope_deg": forearm_slope, "knee_arm_gap_mm": gap,
-                   "hand_width_mm": 2 * gy, "shoulder_width_mm": 2 * shw}
+                   "hand_width_mm": 2 * gy, "shoulder_width_mm": 2 * shw,
+                   "head_pitch_deg": phi_head}
+    if P["hands"] == "hoods":
+        w = [wrist(J, n) for n in ("right", "left")]
+        pose.angles["wrist_ext_deg"] = max(w, key=abs)  # + extension, - flexion (worse side)
+        # inward hood angle that would put the hand in line with the forearm (seen from above)
+        pose.angles["hood_yaw_neutral_deg"] = getattr(A.cfg, "hood_yaw_deg", 0.0) + pose.angles["wrist_ext_deg"]
     return pose
+
+
+# Wrist on the hoods. The hand holds the hood in the "handshake" grip: palm facing the bike's
+# centre, thumb up. So a bend seen from above is wrist extension (back of the hand turned
+# outward) or flexion; this is what the hood's inward angle changes. Seen from above the
+# hand's long axis lies along the hood (grip_tan); the forearm runs elbow -> wrist. The
+# side-view bend (radial/ulnar deviation) depends on how the hand wraps the hood's ramp,
+# which the link model does not resolve, so it is not evaluated.
+# JOA reference ROM: extension 70, flexion 90 deg.
+WRIST_ROM = {"ext": 70.0, "flex": 90.0}
+WRIST_COMFORT = 15.0     # RULA (McAtamney & Corlett 1993): flexion/extension 0-15 deg is the lowest-risk band
+
+
+def wrist(J, side):
+    """Extension (+) / flexion (-) of the wrist on the hood seen from above, deg."""
+    f = J[f"wrist_{side}"] - J[f"elbow_{side}"]
+    h = J[f"grip_tan_{side}"]
+    if h.X < 0:
+        h = -h
+    out = -1.0 if side == "right" else 1.0          # rider's right is -Y after right-hand-drive mirroring
+
+    def yaw(v):
+        return math.degrees(math.atan2(v.Y * out, v.X))
+    return yaw(h) - yaw(f)
 
 
 def solve_leg(r, t, cp, hip, th):
@@ -351,6 +381,13 @@ def rules(A, r: Rider, t: FitTargets = FitTargets()):
             _rule(f"{nm}.knee_arm_gap", a["knee_arm_gap_mm"], (0.0, None),
                   "クランク一回転中の膝と腕（上腕・前腕）の皮膚どうしの隙間", unit="mm", warn_only=not design),
         ]
+        if "wrist_ext_deg" in a:
+            out += [
+                _rule(f"{nm}.wrist_ext", a["wrist_ext_deg"], (-WRIST_ROM["flex"], WRIST_ROM["ext"]),
+                      "上から見た手首の折れ（+ 伸展＝手の甲側 / − 屈曲）：伸展 ≤ 70°・屈曲 ≤ 90°（参考可動域）"),
+                _rule(f"{nm}.wrist_comfort", abs(a["wrist_ext_deg"]), (None, WRIST_COMFORT), "手首の屈曲・伸展 ≤ 15°（RULA の最小リスク域）。ブラケットの内向き角で減らせる",
+                      warn_only=True),
+            ]
         if nm == "aero":
             out.append(_rule("aero.forearm_level", a["forearm_slope_deg"], (None, 15.0),
                              "エアロ姿勢で前腕がほぼ水平（±15°）", warn_only=True))

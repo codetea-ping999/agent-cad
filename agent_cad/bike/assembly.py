@@ -36,16 +36,21 @@ class BikeConfig:
     rider: object = None               # rider.Rider the bike was designed for
     design: object = None              # rider.Design: the fit and the frame solved from it
     lever_reach: float = 40.0          # drop centreline -> brake blade rear face at mid drop, mm (reach screw 30-45)
+    hood_yaw_deg: float = 0.0          # hood nose turned toward the centre (inward-angled hoods), deg
 
 
-def config_for(r=None, targets=None, **kw) -> BikeConfig:
-    """BikeConfig designed around rider r (default: AIST 2003 male 50th percentile)."""
+def config_for(r=None, targets=None, proportional=True, **kw) -> BikeConfig:
+    """BikeConfig designed around rider r (default: AIST 2003 male 50th percentile).
+    proportional=False reproduces the earlier single-rule design (rider.design)."""
     from .rider import Rider, FitTargets, design as solve_design
     r = r or Rider.aist("male", 50)
     t = targets or FitTargets()
-    d = solve_design(r, t)
+    d = solve_design(r, t, proportional=proportional)
     std = replace(d.std, drive=replace(d.std.drive, crank_l=d.crank))
     kw.setdefault("stem", d.stem)
+    if "frame" not in kw:          # tube set per size (frame.proportional_params)
+        k = solve(replace(d.geometry, stem_length=d.stem.length, stem_angle=d.stem.angle_deg), std)
+        kw["frame"] = frame_mod.proportional_params(k, r.mass_kg)
     # finger span = reach + bar radius 11.9 + blade 14 must stay within the hand's reach (4 mm spare)
     reach = max(30.0, min(45.0, d.fit.lever_reach_max - 11.9 - 14.0 - 4.0))
     return BikeConfig(geometry=d.geometry, bar=d.bar, std=std, rider=r, design=d,
@@ -123,23 +128,23 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
         tw = bar_loc * Location(Vector(*p_) + Vector(*t_))
         tang = tw.position - pw.position
         nm = "right" if side > 0 else "left"
-        lv = fittings.lever(pw.position, tang, side)
+        lv = fittings.lever(pw.position, tang, side, cfg.hood_yaw_deg)
         A.add(Component(f"lever_{nm}", lv,
                         Bom("", "STIレバー（油圧ディスク・12速）", False, standard="23.8 bar / hydraulic", mass_g=280.0),
                         {}, (0.1, 0.1, 0.11)), "cockpit")
         # brake blade: from the hood pivot to a tip lever_reach (+ half blade) ahead of the drop
         q_end, _ = l2.point(l2.length)
         drop_mid = bar_loc * Location(Vector(*l2.point(l2.length / 2)[0]))
-        top = fittings.blade_top(pw.position, tang)
+        top = fittings.blade_top(pw.position, tang, side, cfg.hood_yaw_deg)
         # blade line: hood pivot -> lever_reach (+ half blade) ahead of the drop at its mid height
         m = drop_mid.position + Vector(cfg.lever_reach + 7.0, 0, 0)
         z_tip = (bar_loc * Location(Vector(*q_end))).position.Z - 20.0
         f = (z_tip - top.Z) / (m.Z - top.Z)
         tip = Location(Vector(top.X + f * (m.X - top.X), m.Y, z_tip))
-        A.add(Component(f"brake_blade_{nm}", fittings.lever_blade(top, tip.position, pw.position.Y),
+        A.add(Component(f"brake_blade_{nm}", fittings.lever_blade(top, tip.position, top.Y),
                         Bom("", "STIレバー ブレーキブレード", False, standard="(レバーに含む)", mass_g=0.0),
                         {}, (0.15, 0.15, 0.16)), "cockpit")
-        t_h, up_h = fittings._hood_axes(tang)
+        t_h, up_h = fittings._hood_axes(tang, side, cfg.hood_yaw_deg)
         A.hood_points[nm] = pw.position + t_h * 25.0 + up_h * HOOD_GRIP_UP
         # hand positions of the other postures (centre of the grip = on the bar axis)
         l0 = [s for s in segs if s.name == "L0"][0]

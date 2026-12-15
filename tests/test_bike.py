@@ -109,8 +109,28 @@ def test_fit_hits_targets_and_literature():
 
 
 def test_small_rider_gets_650b():
-    d = design(Rider.aist("female", 5))
+    # the old fixed-geometry solver needed 650B for the smallest rider
+    d = design(Rider.aist("female", 5), proportional=False)
     assert d.std.wheel.bsd == 584.0 and any("650B" in n for n in d.notes)
+
+
+def test_size_proportional_design():
+    """Makers' practice: 700C on every size, trail kept by head angle + offset, reach on the
+    makers' stack-reach line and the rider fitted with the stem (benchmark.py)."""
+    from agent_cad.bike.benchmark import reach_at_stack
+    out = {}
+    for sex, pct in (("male", 5), ("male", 50), ("male", 95), ("female", 50)):
+        d = design(Rider.aist(sex, pct))
+        g = d.geometry
+        assert d.std.wheel.bsd == 622.0, (sex, pct, d.notes)
+        r = d.std.wheel.tyre_od / 2
+        a = math.radians(g.head_angle)
+        assert abs((r * math.cos(a) - g.fork_offset) / math.sin(a) - 57.0) < 2.5
+        out[(sex, pct)] = g
+    for k in (("male", 5), ("male", 50), ("male", 95)):
+        assert abs(out[k].reach - reach_at_stack(out[k].stack)[0]) < 10.0, k
+    assert out[("male", 5)].head_angle < out[("male", 50)].head_angle < out[("male", 95)].head_angle
+    assert out[("male", 5)].stem_length < out[("male", 50)].stem_length < out[("male", 95)].stem_length
 
 
 def test_ergonomics_on_built_bike(bike):
@@ -118,7 +138,7 @@ def test_ergonomics_on_built_bike(bike):
     er = {r["rule"]: r for r in res["ergonomics"]["rules"]}
     assert res["ergonomics"]["pass"], [r for r in er.values() if not r["pass"]]
     assert er["ergo.knee_bdc"]["value"] == pytest.approx(30.0, abs=0.5)
-    assert er["ergo.torso"]["value"] == pytest.approx(45.0, abs=0.5)
+    assert er["ergo.torso"]["value"] == pytest.approx(50.0, abs=0.5)
     assert abs(er["ergo.kops"]["value"]) < 1.0
     assert res["pass"]
 
@@ -144,7 +164,7 @@ def test_postures_order_and_range_of_motion(bike):
     assert all(x["pass"] for x in rules), [x for x in rules if not x["pass"]]
     tor = {n: p.angles["torso_deg"] for n, p in poses.items()}
     assert tor["aero"] < tor["drops"] < tor["hoods"] < tor["tops"]
-    assert poses["hoods"].angles["torso_deg"] == pytest.approx(45.0, abs=1.0)
+    assert poses["hoods"].angles["torso_deg"] == pytest.approx(50.0, abs=1.0)
     assert poses["aero"].angles["forearm_slope_deg"] < 15.0
     for p in poses.values():
         assert p.joints["knee_right"].Y < 0 < p.joints["knee_left"].Y
@@ -194,4 +214,47 @@ def test_levels_lower_the_torso():
     drop = {lv: d[lv].fit.report()["saddle_to_hood_drop"] for lv in d}
     assert drop["hobby"] < drop["amateur"] < drop["pro"], drop
     assert all(x.std.wheel.bsd == 622.0 for x in d.values())
-    assert tor["hobby"] == 45.0
+    assert tor["hobby"] == 50.0
+
+
+def test_tube_set_scales_with_size():
+    """Cannondale-style proportional tube set: large frames grow for stiffness, small frames
+    are held near the reference by the size-independent ISO loads."""
+    from agent_cad.bike.assembly import config_for
+    from agent_cad.bike.frame import FrameParams
+    ref = FrameParams()
+    od = {k: config_for(Rider.aist(*k)).frame for k in (("male", 5), ("male", 50), ("male", 95))}
+    assert od[("male", 50)].dt_od == pytest.approx(ref.dt_od, abs=0.2)
+    assert od[("male", 5)].dt_od < od[("male", 50)].dt_od < od[("male", 95)].dt_od
+    assert od[("male", 5)].dt_od > 0.95 * ref.dt_od          # strength floor
+
+
+def test_loads_hands_braking_sight(bike):
+    """Hand load, braking pitch-over and sight line (aero-position coaching checks)."""
+    from agent_cad.bike import posture, loads
+    from agent_cad.bike.rider import FitTargets
+    r = bike.cfg.rider
+    poses = {nm: posture.solve(bike, r, FitTargets(), nm) for nm in ("hoods", "drops", "aero")}
+    segs = loads.segments(poses["hoods"], r)
+    assert abs(sum(m for _, m, _ in segs) - r.mass_kg) < 0.05 * r.mass_kg    # de Leva fractions ~100 %
+    h = {nm: loads.hand_load(p, r) for nm, p in poses.items()}
+    assert 10 < h["hoods"]["hands_pct_bw"] < 30
+    assert h["aero"]["hip_torque_Nm"] > h["hoods"]["hip_torque_Nm"]           # lower trunk -> more torque
+    b = loads.braking(bike, poses["hoods"], r)
+    assert 55 < b["rear_static_pct"] < 65                                     # road bikes ~40/60
+    assert 0.5 < b["lift_decel_g"] < 0.8 and b["limited_by"] == "pitch-over"
+    s = loads.sight(bike, poses["aero"])
+    assert s["upgaze_need_deg"]["horizon"] >= s["upgaze_need_deg"]["road_10m"]
+    assert s["margin_deg"]["horizon_vs_helmet"] > 0
+    a = poses["hoods"].angles                                                  # wrist seen from above
+    assert abs(a["wrist_ext_deg"]) < 15 and abs(a["hood_yaw_neutral_deg"] - a["wrist_ext_deg"]) < 1e-9
+
+
+def test_hood_inward_angle_straightens_wrist():
+    from agent_cad.bike import fittings
+    from build123d import Vector
+    t0, _ = fittings._hood_axes(Vector(1, 0, -0.1), side=1)
+    t4, up = fittings._hood_axes(Vector(1, 0, -0.1), side=1, yaw_deg=4.0)
+    assert t4.Y < 0 and abs(t0.Y) < 1e-9                 # nose turned toward the centre (+Y side -> -Y)
+    assert abs(math.degrees(math.acos(min(1.0, t0.dot(t4)))) - 4.0) < 1e-6
+    assert abs(t4.dot(up)) < 1e-9
