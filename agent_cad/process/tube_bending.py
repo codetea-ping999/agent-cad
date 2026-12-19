@@ -61,6 +61,8 @@ class TubeProcessParams:
     swage_block: tuple = (90.0, 30.0, 70.0)   # die half outside: across, height, (length from profile)
     table_gap: float = 5.0         # machine table below the bend die
     carriage_half: float = 100.0   # carriage / collet envelope around the tube axis
+    swage_mandrel_len: float = 0.0 # swaging mandrel from its nose to the holder end; 0 -> to L0 + 40
+                                   # of this bar (a size family uses the longest, so one mandrel serves all)
 
 
 # ------------------------------------------------------------------ blank and swaging
@@ -553,9 +555,12 @@ def swage_mandrel(p, tp):
     sol = hb.solve(p)
     t0 = hb.sunk_wall(p, p.grip_d)
     r_tip = Rg - t0 - clr
+    y_end = (b - 2 + tp.swage_mandrel_len) if tp.swage_mandrel_len else sol.L0 + 40.0
+    if y_end < d + 5.0:
+        raise ValueError(f"swage_mandrel_len {tp.swage_mandrel_len} does not reach past the grip-bore step")
     pts = [(0, 0, b - 2), (r_tip - 0.6, 0, b - 2), (r_tip, 0, b), (Rg - p.wall_butt - clr, 0, n),
            (Rg - p.wall_butt - clr, 0, c), (Rg - p.wall_grip - clr, 0, d),
-           (Rg - p.wall_grip - clr, 0, sol.L0 + 40.0), (0, 0, sol.L0 + 40.0)]
+           (Rg - p.wall_grip - clr, 0, y_end), (0, 0, y_end)]
     return Rot(-90, 0, 0) * revolve(make_face(Polyline(*pts, close=True)), Axis.Z, 360)
 
 

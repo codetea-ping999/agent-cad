@@ -10,7 +10,7 @@ swaging tools as STEP; the JIS part drawing (PDF + DXF, checked); preview render
 import sys, json, os, hashlib
 from functools import lru_cache
 from build123d import Compound
-from agent_cad.parts import handlebar as hb, handlebar_drawing
+from agent_cad.parts import handlebar as hb, handlebar_drawing, handlebar_family as hf
 from agent_cad.process import tube_bending as tb
 from agent_cad.verify import handlebar_verify as hv
 from agent_cad.verify.tube_check import verify_process
@@ -37,7 +37,7 @@ def doc_no(p):
 @lru_cache(None)
 def case(name, solid=True):
     """Bar, design report, tools and process report of a case (built once)."""
-    p, tp = CASES[name], tb.TubeProcessParams()
+    p, tp = CASES[name], hf.family_tp()          # tools shared by the size family (swaging mandrel length)
     bar = hb.build(p)
     rep = hv.verify(p, bar, solid=solid)
     tools = tb.tool_set(p, tp, SETUP)

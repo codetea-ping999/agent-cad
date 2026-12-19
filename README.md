@@ -20,6 +20,7 @@
 - `agent_cad/parts/housing.py`, `housing_drawing.py` 樹脂射出成形ハウジングとその図面
 - `agent_cad/process/molding.py`, `agent_cad/verify/molding_check.py` 射出成形金型（スライド・冷却・突出し）とそのチェック
 - `agent_cad/parts/handlebar.py`, `handlebar_drawing.py` ロードドロップハンドルとその図面
+- `agent_cad/parts/handlebar_family.py`, `handlebar_family_drawing.py`, `agent_cad/verify/family_check.py` ハンドルのサイズ展開（全サイズを同じ治工具で作れることをB-repで確認、CNC曲げデータ、一品多様図 AC-1302）
 - `agent_cad/process/tube_bending.py`, `agent_cad/verify/tube_check.py` 管のスエージング・回転引き曲げの工程と治工具、そのチェック
 - `agent_cad/verify/handlebar_verify.py`, `agent_cad/fea/beam.py`, `bar_fea.py` ハンドルの強度検証（梁FEAとソリッドFEA）
 - `agent_cad/fastener.py`, `agent_cad/verify/fastener_check.py` ボルト締結計算（VDI 2230 簡易法・JIS B 1083）と各部品の継手
@@ -38,6 +39,7 @@ python -m scripts.make_forging       # 鍛造品・鍛造型の STEP / レポー
 python -m scripts.make_diecast       # ダイカスト品・ダイカスト型
 python -m scripts.make_molding       # 樹脂ハウジング・射出成形金型・図面
 python -m scripts.make_handlebar     # ドロップハンドル・スエージ/曲げ型・図面
+python -m scripts.make_handlebar_family  # ハンドル サイズ展開 (幅380〜440)・治工具共用チェック・CNC曲げデータ・一品多様図
 python -m scripts.fastener_report    # 締結計算書（PDF/JSON）を out/fastener/ に出力
 python -m scripts.mesh_study         # メッシュ収束解析（約30分）を out/mesh/ に出力
 python -m scripts.verify_stem --set length=120 --set material=A7075-T6 --json out/v.json
