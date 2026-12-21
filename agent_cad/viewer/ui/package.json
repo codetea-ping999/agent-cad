@@ -1,0 +1,12 @@
+{
+  "name": "agent-cad-viewer-ui",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "2.2.0",
+    "esbuild": "^0.25.0",
+    "three": "0.188.0"
+  }
+}

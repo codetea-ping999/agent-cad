@@ -8,3 +8,4 @@ ezdxf
 pytest
 shapely
 pyamg
+mcp>=2.3          # agent_cad/viewer (MCP Apps 3D viewer)
