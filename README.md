@@ -26,6 +26,7 @@
 - `agent_cad/fea/convergence.py`, `agent_cad/verify/mesh_study.py` メッシュ品質とメッシュ収束（Richardson 外挿・GCI）
 - `agent_cad/report.py` A4 計算書 PDF（締結計算書・メッシュ収束解析報告書）
 - `agent_cad/render.py` 簡易レンダリング（matplotlib）
+- `agent_cad/viewer/` チャット内3Dビューア（MCP Apps）: B-rep面のクリック選択、CalculiX応力の範囲選択をエージェントのコンテキストへ返す（下記）
 - `scripts/` 生成スクリプト（出力は `out/`）
 
 ## 使い方
@@ -256,3 +257,30 @@ python -m scripts.release revise AC-1101 "ハブ穴径変更"  # 出図済み図
 - ブラケット（AC-1101）の部品図を追加：鋳放し部 JIS B 0403 CT6、加工部 JIS B 0405-m、ハブ穴 φ16 H7 と裏面基準の直角度
 
 提出パッケージ（`out/release/`）：`<図番>[_<改訂>].pdf / .dxf / .step / _report.json`、`図面一覧表.pdf`、`drawing_list.csv`、`変更履歴.md`、`manifest.json`（全ファイルの SHA-256、指紋、各ゲートの結果）。
+
+## チャット内3Dビューア（MCP Apps）
+
+デスクトップCADを画面操作（computer use）させる代わりに、MCP サーバーが返す3Dビューアを
+チャットの中に表示し、ユーザーの選択をそのままエージェントに返す。
+
+- `cad_show_part(part, params)` build123d で部品を作り、面テーブル（`body/F12` 形式のID、種類、面積、中心、法線・径）とビューアを返す。ビューアで面をクリック（Shiftで追加）。
+- `cad_run_stress(part, fixed_faces, load_faces, force_N, ...)` 面IDで拘束・荷重を指定して CalculiX（C3D10）で線形静解析し、von Mises 分布を表示。「範囲選択」でドラッグすると、その範囲の節点（裏側・隠れた面は除外）を選ぶ。
+- 「Claudeに送る」で選択がサーバーで集計され（面の幾何、範囲内の最大応力と位置、面ごとの最大値）、`ui/update-model-context` でモデルの次のターンのコンテキストに入る。「送って質問」はメモ付きでチャットに投稿する。
+- `cad_get_selection()` 最後の選択を読む。選択は `$AGENT_CAD_VIEWER_DIR/selection.json`（既定 `out/viewer/`）にも保存されるので、MCP Apps を表示できないクライアント（Claude Code CLI など）でも使える。
+
+```sh
+pip install -r requirements.txt            # mcp>=2.3, CalculiX は別途（apt install calculix-ccx / Windows は bConverged 版など）
+python -m agent_cad.viewer.server          # stdio（Claude Desktop などの MCP 設定に登録）
+python -m agent_cad.viewer.server --http 8765   # streamable HTTP（/mcp）
+```
+
+Claude Desktop の設定例（`claude_desktop_config.json`）:
+
+```json
+{"mcpServers": {"agent-cad": {"command": "python", "args": ["-m", "agent_cad.viewer.server"],
+  "env": {"PYTHONPATH": "C:/path/to/agent-cad", "AGENT_CAD_VIEWER_DIR": "C:/path/to/agent-cad/out/viewer"}}}}
+```
+
+ビューア本体は `agent_cad/viewer/ui/dist/viewer.html`（three.js と ext-apps SDK を1ファイルに同梱、MITライセンス）。
+UIを変更したら `cd agent_cad/viewer/ui && npm ci && npm run build`。
+ブラウザを含む通しテスト: `node tests/viewer_e2e.mjs`（Playwright・CalculiX が必要。実サーバーに HTTP で接続する最小ホストで、クリック→面選択、ドラッグ→範囲選択、コンテキスト更新までを確認）。

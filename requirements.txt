@@ -1,4 +1,4 @@
-build123d>=0.12
+build123d>=0.12,<0.15   # 0.15 replaced the OCP bindings (nanocct); agent_cad imports OCP
 numpy
 matplotlib
 gmsh
@@ -8,3 +8,4 @@ ezdxf
 pytest
 shapely
 pyamg
+mcp>=2.3          # agent_cad/viewer (MCP Apps 3D viewer)
