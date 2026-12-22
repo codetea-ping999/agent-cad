@@ -189,6 +189,11 @@ def build(k: Skeleton, p: FrameParams = FrameParams()):
         "st": (st_lo[0] + st_up, st_lo[1] + st_in),
         "tt": _butted(tt0, tt1, sc(p.tt_seat, ft), sc(p.tt_head, ft), p.tt_wall, p.butt * 0.8, 10, 15),
     }
+    # down and top tube end at the head tube's axis: past it their corners would break through its front
+    ahead = Plane(origin=k.head_bottom - k.u * 100, x_dir=k.n, z_dir=k.u) * Box(
+        200, 200, 500, align=(Align.MIN, Align.CENTER, Align.MIN))
+    for n_ in ("dt", "tt"):
+        tubes[n_] = (tubes[n_][0] - ahead, tubes[n_][1])
     # --- stays: chainstays pass between tyre and chainrings, seat stays straight
     ax = k.rear_axle
     yd = ra.old / 2 + p.dropout_t / 2                  # dropout mid-plane
