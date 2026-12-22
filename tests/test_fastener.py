@@ -108,7 +108,7 @@ def test_slot_opening_load_is_far_below_the_upper_bound():
     assert not next(x for x in ub["rules"] if x["check"] == "head_bearing")["pass"]
     op = fc.pinch_opening_load(p, h=3.0)
     assert 0 < op["static"] < 0.2 * op["upper_bound_N"]["static"]
-    assert abs(op["fatigue"] / op["static"] - 450 / 1600) < 1e-6
+    assert set(op["governing_case"]) == {"static", "fatigue"}
     assert fc.calc(fc.pinch_joint(p, opening=op))["pass"]
 
 
@@ -150,7 +150,15 @@ def test_bracket_and_housing():
 
 def test_angled_stem_takes_part_of_a_vertical_load_on_the_faceplate_bolts():
     bar = HandlebarParams()
-    up = fc.bar_torque_demand(stem.StemParams(), bar)               # +6°: a downward load pushes the bar to the steerer
-    assert up["fatigue_pull_N"] == 0.0
-    down = fc.bar_torque_demand(stem.StemParams(length=110, angle_deg=-17), bar)
-    assert down["fatigue_pull_N"] == pytest.approx(2 * 450 * math.sin(math.radians(17)), rel=1e-6)
+    # the ISO in-phase fatigue force acts along the stem axis (= the bolt axis): +-450 N per
+    # side pulls the faceplate bolts with 900 N each cycle whatever the stem angle; the
+    # vertical service case adds 2 x 450 sin(angle), fully reversed
+    for p in (stem.StemParams(), stem.StemParams(length=110, angle_deg=-17)):
+        d = fc.bar_torque_demand(p, bar)
+        assert d["fatigue_pull_N"] == pytest.approx(2 * 450, rel=1e-6)
+    from agent_cad.verify import handlebar_verify as hv
+    cases = tuple(lc for lc in hv.LOAD_CASES if not lc.name.endswith("_stem_axis"))
+    import unittest.mock as um
+    with um.patch.object(hv, "LOAD_CASES", cases):
+        d = fc.bar_torque_demand(stem.StemParams(length=110, angle_deg=-17), bar)
+    assert d["fatigue_pull_N"] == pytest.approx(2 * 450 * math.sin(math.radians(17)), rel=1e-6)

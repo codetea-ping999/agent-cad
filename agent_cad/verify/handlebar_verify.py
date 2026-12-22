@@ -45,11 +45,19 @@ class LoadCase:
     provisional: bool = True
 
 
+# ISO 4210-5 4.9: in-phase fatigue forces act parallel to the stem axis; this project's
+# bar is paired with the 110 mm / -17 deg stem (AC-1001)
+STEM_ANGLE_DEG = -17.0
+_ca, _sa = math.cos(math.radians(STEM_ANGLE_DEG)), math.sin(math.radians(STEM_ANGLE_DEG))
+
 LOAD_CASES = (
     LoadCase("bending_static_drops", "drops", (0.0, 0.0, -1000.0), +1, "static"),
     LoadCase("forward_static_hoods", "hoods", (1000.0, 0.0, 0.0), +1, "static"),
     LoadCase("fatigue_out_of_phase_hoods", "hoods", (0.0, 0.0, -330.0), -1, "fatigue"),
+    # both hands pushing down on the hoods (not an ISO case, kept as a service load)
     LoadCase("fatigue_in_phase_hoods", "hoods", (0.0, 0.0, -450.0), +1, "fatigue"),
+    # ISO 4210-5 racing stage 4: +-450 N per side parallel to the stem axis
+    LoadCase("fatigue_in_phase_hoods_stem_axis", "hoods", (450.0 * _ca, 0.0, 450.0 * _sa), +1, "fatigue"),
     LoadCase("fatigue_out_of_phase_drops", "drops", (0.0, 0.0, -330.0), -1, "fatigue"),
 )
 STIFFNESS_CASE = LoadCase("stiffness_drops_100N", "drops", (0.0, 0.0, -100.0), +1, "stiffness", False)
