@@ -13,9 +13,9 @@ from dataclasses import dataclass
 class Wheel:
     bsd: float = 622.0            # ISO 5775 bead seat diameter (700C)
     tyre_w: float = 28.0          # nominal tyre width (28-622)
-    rim_inner_w: float = 21.0     # hookless/tubeless inner width
-    rim_outer_w: float = 26.0
-    rim_h: float = 24.0           # depth from bead seat to spoke bed
+    rim_inner_w: float = 21.0     # tubeless, hooked bead walls
+    rim_outer_w: float = 24.0
+    rim_h: float = 26.0           # depth from bead seat to spoke bed
     spokes: int = 24
 
     @property

@@ -1,33 +1,41 @@
-"""Aluminium disc fork (A6061-T6): tapered 1.5" -> 1-1/8" steerer, machined crown, tapered
-legs, 12x100 thru-axle dropouts and a front flat-mount pad.
+"""Aluminium disc fork (A6061-T6): 1.5" -> 1-1/8" steerer and crown core forged and machined in
+one piece, hydroformed oval legs whose tops run into the crown (hollow shoulders), 12x100
+thru-axle dropouts and a flat-mount face on the rear of the left leg.
+
+The legs are deep fore-aft (46 mm at the crown) because the ISO 4210-6 bending fatigue load
+(+-620 N at the axle) bends them about the wheel axis; the steerer wall is thickest at the
+crown race, where the same moment peaks, and the steerer root is parent metal, not a weld.
 
 Modelled in its own frame: origin on the crown-race seat, Z up the steering axis, X
-forward (the skeleton's n), Y to the right. The skeleton places it; steering turns it
-about its Z axis.
+forward (the skeleton's n), Y to the drive side as built. The skeleton places it; steering
+turns it about its Z axis.
 """
 from __future__ import annotations
 from dataclasses import dataclass
 from build123d import (Plane, Cylinder, Cone, Vector, Location, Box, Pos, Align, Circle, extrude, make_hull)
 from .core import Component, Bom, Port
 from .geometry import Skeleton
-from .frame import _main_solid
+from .frame import _main_solid, _shaped
 
 C3 = (Align.CENTER, Align.CENTER, Align.MIN)
 
 
 @dataclass(frozen=True)
 class ForkParams:
-    steerer_wall: float = 2.2
+    steerer_wall: float = 2.2     # 1-1/8" part
+    steerer_wall_bot: float = 3.6 # at the crown race (butted over the cone)
     taper_top: float = 60.0       # steerer is 1-1/8" from this far below the head-tube top upward
-    crown_h: float = 26.0
-    crown_w: float = 112.0
-    crown_depth: float = 40.0
-    leg_od_top: float = 30.0
-    leg_od_bot: float = 18.0
-    leg_wall: float = 1.4
-    leg_y_crown: float = 44.0     # leg axis |y| at the crown
+    race_boss: float = 25.0       # the steerer's wall runs down through the crown to its lower face
+    crown_sec: tuple = (46.0, 21.0)   # section on the centre line (fore-aft, vertical)
+    shoulder_sec: tuple = (46.0, 26.0)
+    leg_top: tuple = (46.0, 27.0)     # leg section under the crown (fore-aft, across)
+    leg_mid: tuple = (36.0, 22.0)
+    leg_bot: tuple = (28.5, 18.2)
+    walls: tuple = (3.8, 4.2, 3.8, 1.6, 1.6)   # centre, shoulder, leg top, middle, bottom
+    brake_leg: float = 1.0        # extra wall of the left (disc) leg from the middle down
+    leg_y_crown: float = 43.0     # leg axis |y| under the crown
     dropout_t: float = 7.0
-    fm_height: float = 55.0       # flat-mount pad above the axle (along the leg)
+    fm_height: float = 63.0       # centre of the flat mount above the axle, along the leg
     material: str = "A6061-T6"
     density_g_cm3: float = 2.70
 
@@ -52,42 +60,61 @@ def build(k: Skeleton, p: ForkParams = ForkParams(), stem_stack=40.0):
     t = p.steerer_wall
     # steerer: 1.5" cylinder, cone, 1-1/8" cylinder (outside); same minus wall inside
     zc = 0.4 * z_taper
+    zb = 22.0                                            # full wall this far above the race
     st_out = (Cylinder(d0 / 2, zc, align=C3) + Pos(0, 0, zc) * Cone(d0 / 2, d1 / 2, z_taper - zc, align=C3)
               + Pos(0, 0, z_taper) * Cylinder(d1 / 2, Ls - z_taper, align=C3))
-    st_in = (Pos(0, 0, -p.crown_h) * Cylinder(d0 / 2 - t, zc + p.crown_h, align=C3)
-             + Pos(0, 0, zc) * Cone(d0 / 2 - t, d1 / 2 - t, z_taper - zc, align=C3)
+    tb = p.steerer_wall_bot
+    st_in = (Pos(0, 0, -40) * Cylinder(d0 / 2 - tb, 40 + zb, align=C3)
+             + Pos(0, 0, zb) * Cone(d0 / 2 - tb, d1 / 2 - t, z_taper - zb, align=C3)
              + Pos(0, 0, z_taper) * Cylinder(d1 / 2 - t, Ls - z_taper + 1, align=C3))
-    # crown race seat shoulder (1.5" -> crown)
-    crown = Pos(8, 0, -p.crown_h) * Box(p.crown_depth, p.crown_w, p.crown_h, align=C3)
-    crown = crown + Pos(0, 0, -6) * Cylinder(d0 / 2 + 2.5, 6, align=C3)
+    core = Pos(0, 0, -p.race_boss) * Cylinder(d0 / 2 + 2.5, p.race_boss, align=C3)
     axle = Vector(k.g.fork_offset, 0, -k.g.fork_a2c)
     yd = fa.old / 2 + p.dropout_t / 2
-    legs_o, legs_i, drops = [], [], []
+    X = Vector(1, 0, 0)
+    zc0 = -p.crown_sec[1] / 2 - 4.0                       # crown centre line on the mid plane
+    outs, ins, drops = [], [], []
     for side in (1, -1):
-        top = Vector(6, side * p.leg_y_crown, -p.crown_h + 4)
+        yc = side * p.leg_y_crown
         bot = Vector(axle.X - 4, side * yd, axle.Z + 18)
-        legs_o.append(_cone(top, bot, p.leg_od_top, p.leg_od_bot))
-        legs_i.append(_cone(top + (bot - top).normalized() * 6, bot, p.leg_od_top - 2 * p.leg_wall,
-                            p.leg_od_bot - 2 * p.leg_wall))
-        prof = Plane.XZ * make_hull([e for c, r in ((axle, 12.0), (bot + (top - bot).normalized() * 8, 10.5))
+        top = Vector(7, yc, -62.0)
+        leg = (bot - top).normalized()
+        mid = top + (bot - top) * 0.5
+        w0, w1, w2, w3, w4 = p.walls
+        if side < 0:
+            w3, w4 = w3 + p.brake_leg, w4 + p.brake_leg
+        st = [(Vector(5, 0, zc0), Vector(0, side, 0), *p.crown_sec, w0),
+              (Vector(5.5, side * 27.0, zc0 - 5.0), Vector(0, side * 0.86, -0.5), *p.shoulder_sec, w1),
+              (Vector(6.2, side * (p.leg_y_crown - 1.5), -38.0), Vector(0, side * 0.12, -1.0), *p.leg_top, w2),
+              (top, leg, *p.leg_top, w2)]
+        # shoulder and leg are separate lofts sharing the section at `top` (stations of similar
+        # spacing: one spline over all of them would overshoot)
+        for o, i in (_shaped(st, xdir=X),
+                     _shaped([(top, leg, *p.leg_top, w2), (mid, leg, *p.leg_mid, w3), (bot, leg, *p.leg_bot, w4)], xdir=X)):
+            outs.append(o)
+            ins.append(i)
+        prof = Plane.XZ * make_hull([e for c, r in ((axle, 12.0), (bot - leg * 8, p.leg_bot[0] / 2))
                                      for e in (Pos(c.X, c.Z) * Circle(r)).edges()])
         drops.append(extrude(Pos(0, side * fa.old / 2, 0) * prof, -p.dropout_t * side))
-    body = st_out + crown
-    for x in legs_o + drops:
+    body = st_out + core
+    for x in outs + drops:
         body = body + x
-    fm, fm_loc = _flat_mount_front(k, p, axle)
+    fm, fm_holes, fm_loc = _flat_mount_front(k, p, axle, yd)
     body = body + fm
-    keep = crown + drops[0] + drops[1]
+    keep = core + st_out + drops[0] + drops[1] + fm
+    for i in ins:
+        body = body - (i - keep)
     body = body - st_in
-    for li in legs_i:
-        body = body - (li - keep)
+    # crown turned flat under the head tube, outside the race seat
+    body = body - Pos(0, 0, -0.6) * (Cylinder(70, 12, align=C3) - Cylinder(d0 / 2 + 2.5, 12, align=C3))
+    for h in fm_holes:
+        body = body - h
     # axle holes: drive side tapped M12x1.0 (drill 11.0), non-drive 12.2
     for side, dia in ((1, 11.0), (-1, 12.2)):
         body = body - (Plane(origin=(axle.X, side * (fa.old / 2 - 1), axle.Z), z_dir=(0, side, 0))
                        * Cylinder(dia / 2, p.dropout_t + 4, align=C3))
     body = _main_solid(body, "fork")
     comp = Component("fork", body, Bom("AC-2200", "フォーク 溶接組立", True, p.material,
-                                       "A6061 テーパーコラム・クラウン切削・脚テーパー管 TIG溶接 + T6",
+                                       "A6061 コラム・クラウン一体鍛造＋切削、脚ハイドロフォーム管 TIG溶接 + T6",
                                        "1-1/8\"-1.5\" / 12x100 / FM160", density_g_cm3=p.density_g_cm3),
                      color=(0.16, 0.36, 0.55))
     comp.ports = {
@@ -100,14 +127,18 @@ def build(k: Skeleton, p: ForkParams = ForkParams(), stem_stack=40.0):
     return comp
 
 
-def _flat_mount_front(k: Skeleton, p: ForkParams, axle: Vector):
-    """Pad behind the left leg; its top face (normal up the leg) takes the 160 mm caliper
-    (front flat mount: bolts from below through the pad)."""
-    y = -(k.std.front_axle.old / 2 + p.dropout_t / 2 - 3)
-    c = Vector(axle.X - 26, y, axle.Z + 34)
-    pl = Plane(origin=c, x_dir=(1, 0, 0), z_dir=(0, 0, 1))
-    pad = pl * Box(34, 14, 14, align=C3)
-    for t in (-12.5, 12.5):
-        pad = pad - Plane(origin=pl.from_local_coords((t, 0, -1)), z_dir=(0, 0, 1)) * Cylinder(2.75, 20, align=C3)
-    loc = Location(Plane(origin=pl.from_local_coords((0, 0, 14)), x_dir=(1, 0, 0), z_dir=(0, 0, 1)))
-    return pad, loc
+def _flat_mount_front(k: Skeleton, p: ForkParams, axle: Vector, yd: float):
+    """Flat mount on the rear of the left leg: a machined face parallel to the leg; the caliper
+    sits behind it on two M5 threads 25 mm apart, blind so the leg's front wall is not cut."""
+    side = -1
+    bot = Vector(axle.X - 4, side * yd, axle.Z + 18)
+    top = Vector(7, side * p.leg_y_crown, -62.0)
+    up = (top - bot).normalized()
+    c = bot + up * (p.fm_height - 18.0)
+    x = Vector(up.X, 0, up.Z).normalized()               # along the leg in the side view
+    back = Vector(-x.Z, 0, x.X)                          # rearward normal
+    pl = Plane(origin=Vector(c.X, c.Y, c.Z), x_dir=x, z_dir=back)
+    pad = pl * Pos(0, 0, 4.0) * Box(42, 15, 12.0, align=C3)
+    holes = [pl * Pos(t, 0, 5.0) * Cylinder(2.1, 14, align=C3) for t in (-12.5, 12.5)]
+    loc = Location(Plane(origin=pl.from_local_coords((0, 0, 16.0)), x_dir=x, z_dir=back))
+    return pad, holes, loc

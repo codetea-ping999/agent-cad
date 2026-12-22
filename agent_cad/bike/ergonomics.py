@@ -10,7 +10,7 @@ import math
 from build123d import Location
 from .rider import Rider, FitTargets, LEVELS, SIT_LOCAL, hip_xy, solve_torso, arm_ik, leg_cycle, kops_offset, _ang, _v
 from . import posture as posture3d
-from .drivetrain import ring_z
+from .drivetrain import crank_faces, PEDAL_STANCE
 
 
 def contact_points(A):
@@ -20,7 +20,7 @@ def contact_points(A):
     hood = ((hp["right"].X + hp["left"].X) / 2, (hp["right"].Z + hp["left"].Z) / 2)
     d = A.skeleton.std.drive
     return {"sit": (sit.X, sit.Z), "hood": hood, "crank": d.crank_l,
-            "pedal_y": ring_z(d, 0) + 5.0 + 14.0 + 30.0, "hood_y": abs(hp["right"].Y)}
+            "pedal_y": crank_faces(d)[1] + PEDAL_STANCE, "hood_y": abs(hp["right"].Y)}
 
 
 def posture(A, r: Rider, t: FitTargets):

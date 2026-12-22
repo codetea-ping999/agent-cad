@@ -23,7 +23,7 @@ VIEWS = {
 }
 
 
-def render(items, path, view="three_quarter", size=(1800, 1200), tol=0.15, zoom=1.0, title=None, focus=None):
+def render(items, path, view="three_quarter", size=(1800, 1200), tol=0.15, zoom=1.0, title=None, focus=None, fit=False):
     """items: [(shape_in_world, rgb[, opacity])], view: key of VIEWS or (direction, up)."""
     import pyvista as pv
     pl = pv.Plotter(off_screen=True, window_size=size)
@@ -43,6 +43,10 @@ def render(items, path, view="three_quarter", size=(1800, 1200), tol=0.15, zoom=
     pl.camera.position = c - d * 4000
     pl.camera.up = up
     pl.reset_camera()
+    if size[0] > size[1]:                       # parallel scale is the half height: keep tall parts in the picture
+        up_ = np.array(up, float) - np.dot(up, d) * d
+        ext = np.array([b[1] - b[0], b[3] - b[2], b[5] - b[4]])
+        pl.camera.parallel_scale = max(pl.camera.parallel_scale, 0.54 * float(np.abs(up_ / np.linalg.norm(up_)) @ ext)) if fit else pl.camera.parallel_scale
     pl.camera.zoom(zoom)
     pl.enable_anti_aliasing("ssaa")
     if title:

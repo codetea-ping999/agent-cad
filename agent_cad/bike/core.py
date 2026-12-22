@@ -113,11 +113,13 @@ class Assembly:
             r = rows.setdefault(k, {"number": c.bom.number, "name": c.bom.name, "qty": 0,
                                     "make": "内製" if c.bom.make else "購入", "material": c.bom.material,
                                     "process": c.bom.process, "standard": c.bom.standard,
-                                    "group": c.group, "unit_mass_g": round(c.mass_g(), 1)})
+                                    "group": c.group, "mass_g": 0.0})
             r["qty"] += 1
+            r["mass_g"] += c.mass_g()
         out = sorted(rows.values(), key=lambda r: (r["group"], r["number"] or "~", r["name"]))
         for r in out:
-            r["mass_g"] = round(r["unit_mass_g"] * r["qty"], 1)
+            r["unit_mass_g"] = round(r["mass_g"] / r["qty"], 1)     # mean: a row can hold unlike items (cogs)
+            r["mass_g"] = round(r["mass_g"], 1)
         return out
 
     def mass_g(self):

@@ -26,7 +26,7 @@ import math
 from dataclasses import dataclass, field
 from build123d import Vector, Location
 from .rider import Rider, FitTargets, SIT_LOCAL, PELVIS_K, hip_xy, arm_reach, pedal_xy, ankle_xy, foot_angle
-from .drivetrain import ring_z
+from .drivetrain import crank_faces, PEDAL_STANCE
 
 # posture name -> hand position on the bar, elbow flexion, torso range (deg above horizontal)
 POSTURES = {
@@ -92,7 +92,7 @@ def contact(A):
     sad = A["saddle"].loc
     sit = (sad * Location((SIT_LOCAL[0], 0, SIT_LOCAL[1]))).position
     d = A.skeleton.std.drive
-    return {"sit": (sit.X, sit.Z), "crank": d.crank_l, "pedal_y": ring_z(d, 0) + 5.0 + 14.0 + 30.0}
+    return {"sit": (sit.X, sit.Z), "crank": d.crank_l, "pedal_y": crank_faces(d)[1] + PEDAL_STANCE}
 
 
 @dataclass

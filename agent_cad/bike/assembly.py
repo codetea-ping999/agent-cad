@@ -8,6 +8,7 @@ Reused released parts: the stem (AC-1001/1002, case stem90_6061) and the drop ba
 (AC-1301, drop420_7075) come from agent_cad.parts unchanged; this module only places them.
 """
 from __future__ import annotations
+import math
 from dataclasses import dataclass, field, replace
 from build123d import Location, Vector, Rot, Pos, Plane
 from .core import Assembly, Component, Bom, Port, compatible, MateError
@@ -66,7 +67,7 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
     A.cfg = cfg
     # ---------------------------------------------------------------- frame and steering
     fr = A.add(frame_mod.build(k, cfg.frame), "frame")
-    hs = {c.name: c for c in headset.build(k)}
+    hs = {c.name: c for c in headset.build(k, std.headset.steerer_upper_d - 2 * cfg.fork.steerer_wall)}
     for c in hs.values():
         A.add(c, "headset")
     A.mate("lower_bearing", "seat", "frame", "head_bottom")
@@ -129,9 +130,6 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
         tang = tw.position - pw.position
         nm = "right" if side > 0 else "left"
         lv = fittings.lever(pw.position, tang, side, cfg.hood_yaw_deg)
-        A.add(Component(f"lever_{nm}", lv,
-                        Bom("", "STIレバー（油圧ディスク・12速）", False, standard="23.8 bar / hydraulic", mass_g=280.0),
-                        {}, (0.1, 0.1, 0.11)), "cockpit")
         # brake blade: from the hood pivot to a tip lever_reach (+ half blade) ahead of the drop
         q_end, _ = l2.point(l2.length)
         drop_mid = bar_loc * Location(Vector(*l2.point(l2.length / 2)[0]))
@@ -141,9 +139,21 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
         z_tip = (bar_loc * Location(Vector(*q_end))).position.Z - 20.0
         f = (z_tip - top.Z) / (m.Z - top.Z)
         tip = Location(Vector(top.X + f * (m.X - top.X), m.Y, z_tip))
-        A.add(Component(f"brake_blade_{nm}", fittings.lever_blade(top, tip.position, top.Y),
+        blade = fittings.lever_blade(top, tip.position, top.Y)
+        lv = max((lv - blade - bar_loc * bar).solids(), key=lambda q: q.volume)     # hood seated on the bar, blade in its slot
+        A.add(Component(f"lever_{nm}", lv,
+                        Bom("", "STIレバー（油圧ディスク・12速）", False, standard="23.8 bar / hydraulic", mass_g=280.0),
+                        {}, (0.1, 0.1, 0.11)), "cockpit")
+        A.add(Component(f"brake_blade_{nm}", blade,
                         Bom("", "STIレバー ブレーキブレード", False, standard="(レバーに含む)", mass_g=0.0),
                         {}, (0.15, 0.15, 0.16)), "cockpit")
+        tape, _ = fittings.bar_tape(bp, side)
+        tape = (bar_loc * tape) - lv - _grow_band(pw.position)
+        A.add(Component(f"bar_tape_{nm}", max(tape.solids(), key=lambda q: q.volume) if len(tape.solids()) == 1 else tape,
+                        Bom("", "バーテープ 2.2 mm", False, standard="EVA/PU", density_g_cm3=0.45), {},
+                        (0.11, 0.11, 0.12)), "cockpit")
+        A.add(Component(f"bar_plug_{nm}", bar_loc * fittings.bar_plug(bp, side),
+                        Bom("", "バーエンドプラグ", False, standard="23.8", density_g_cm3=0.95), {}, (0.05, 0.05, 0.05)), "cockpit")
         t_h, up_h = fittings._hood_axes(tang, side, cfg.hood_yaw_deg)
         A.hood_points[nm] = pw.position + t_h * 25.0 + up_h * HOOD_GRIP_UP
         # hand positions of the other postures (centre of the grip = on the bar axis)
@@ -182,9 +192,12 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
         rp = rot.port_world("rotor_plane")
         axle = A[f"{which}_hub"].port_world("axle").position
         rr = rot.ports["rotor_plane"].size / 2
-        cal = fittings.caliper(m, axle, rp.position.Y, rr)
+        cal, pads = fittings.caliper(m, axle, rp.position.Y, rr)
+        for i, pad in enumerate(pads):
+            A.add(Component(f"caliper_{which}_pad_{i}", pad, Bom("", "ブレーキパッド", False, standard="flat mount 2-piston",
+                                                                  mass_g=9.0), {}, (0.45, 0.32, 0.2)), "brakes")
         A.add(Component(f"caliper_{which}", cal, Bom("", "油圧ディスクキャリパー フラットマウント", False,
-                                                    standard=f"flat mount / {int(2 * rr)} mm", mass_g=125.0),
+                                                    standard=f"flat mount / {int(2 * rr)} mm", mass_g=110.0),
                         {}, (0.1, 0.1, 0.11)), "brakes")
     # ---------------------------------------------------------------- seat
     s = k.s
@@ -192,24 +205,28 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
     if cfg.design is not None:
         # the fit fixes the saddle: rail-clamp point = saddle frame origin; post coaxial below it
         C = Vector(cfg.design.clamp[0], 0, cfg.design.clamp[1])
-        t_ = (C + Vector(0, 0, 4)).dot(s) - 10.0
+        rail_z = C.Z + 4.0
         sad_origin = C
     else:
         clamp_pt = k.saddle_top - Vector(0, 0, 42)          # rail-clamp centre ~42 mm under the saddle top
-        t_ = (clamp_pt + Vector(cfg.seatpost_setback, 0, 0)).dot(s)
+        rail_z = clamp_pt.Z + 4.0
         sad_origin = None
+    # the cradle rocks about the trough axis; with the rails level their centre is CRADLE_H above it
+    sta = math.degrees(math.atan2(s.Z, -s.X))
+    cx = fittings.trough_x(cfg.seatpost_setback, sta)
+    t_ = (rail_z - fittings.CRADLE_H + cx * xdir.Z) / s.Z
     head = s * t_
     post_len = cfg.seatpost_len
     if cfg.design is not None:
         # longest standard post whose end stays inside the seat tube's reamed bore (220 mm)
         room = t_ - (k.g.seat_tube_c_top - 215.0)
         post_len = max([L for L in (250.0, 300.0, 350.0, 400.0) if L <= room] or [250.0])
-    pst = fittings.seatpost(k, post_len, cfg.seatpost_setback)
+    pst = fittings.seatpost(std.seatpost.d, post_len, cfg.seatpost_setback, sta)
     post_loc = Location(Plane(origin=head, x_dir=xdir, z_dir=s))
     pc = A.add(Component("seatpost", pst, Bom("AC-2701", f"シートポスト Ø27.2 2ボルト 後退{cfg.seatpost_setback:g}",
-                                               True, "A6061-T6",
-                                               "引抜管（バテッド）＋ヘッド鍛造・機械加工", "27.2",
-                                               density_g_cm3=2.7), {"post": Port(Location(), "seatpost",
+                                               True, "A7075-T6",
+                                               "ヘッド一体鍛造＋深穴加工＋T6", "27.2",
+                                               density_g_cm3=2.81), {"post": Port(Location(), "seatpost",
                                                                                  std.seatpost.d)}, (0.1, 0.1, 0.11)),
                  "seat")
     if not compatible(pc.ports["post"], fr.ports["seat_top"]):
@@ -218,19 +235,39 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
     A.seatpost = {"length": post_len, "insertion": round(k.g.seat_tube_c_top - (t_ - post_len), 1),
                   "min_insertion": std.seatpost.min_insert,
                   "bottom_above_bore_end": round((t_ - post_len) - (k.g.seat_tube_c_top - 220), 1)}
+    cradle = (post_loc * Location((-cx, 0, 0))).position + Vector(0, 0, fittings.CRADLE_H - 4.0)   # saddle frame origin there
     if sad_origin is None:
-        sad_origin = (post_loc * Location((-cfg.seatpost_setback, 0, 10))).position - Vector(0, 0, 4)
-    cradle = (post_loc * Location((-cfg.seatpost_setback, 0, 10))).position - Vector(0, 0, 4)
-    A.seatpost["rail_offset"] = round((sad_origin - cradle).dot(xdir), 1)     # saddle ahead of the post cradle
-    A.add(Component("saddle", fittings.saddle(), Bom("", "サドル（7 mm レール）", False, standard="7 mm rails",
-                                                   mass_g=230.0), {}, (0.12, 0.12, 0.12)), "seat")
-    A["saddle"].loc = Location(Plane(origin=sad_origin, x_dir=(1, 0, 0), z_dir=(0, 0, 1)))
-    sc = A.add(Component("seat_clamp", fittings.seat_clamp(k, cfg.frame.st_od),
-                         Bom("AC-2110", "シートクランプ", True, "A6061-T6", "機械加工＋アルマイト",
-                             "31.8 / M5", density_g_cm3=2.7), {}, (0.1, 0.1, 0.11)), "seat")
-    sc.loc = Location(Plane(origin=k.seat_top - s * 14, x_dir=Vector(s.Z, 0, -s.X), z_dir=s))
+        sad_origin = cradle
+    A.seatpost["rail_offset"] = round((sad_origin - cradle).X, 1)     # saddle ahead of the post cradle
+    low, up, bolts = fittings.post_clamp(cfg.seatpost_setback, sta)
+    for nm_, sh, bom in (("post_cradle", low, Bom("AC-2702", "シートポスト 下クレードル", True, "A6061-T6", "押出＋機械加工", "7 mm rails", density_g_cm3=2.7)),
+                         ("post_clamp", up, Bom("AC-2703", "シートポスト 上クランプ", True, "A6061-T6", "押出＋機械加工", "7 mm rails", density_g_cm3=2.7)),
+                         ("post_bolt_front", bolts[0], Bom("", "M5 ボルト＋バレルナット", False, "SCM435", standard="M5x40", density_g_cm3=7.85)),
+                         ("post_bolt_rear", bolts[1], Bom("", "M5 ボルト＋バレルナット", False, "SCM435", standard="M5x40", density_g_cm3=7.85))):
+        A.add(Component(nm_, sh, bom, {}, (0.15, 0.15, 0.16)), "seat").loc = post_loc
+    shell, rails = fittings.saddle()
+    sad_loc = Location(Plane(origin=sad_origin, x_dir=(1, 0, 0), z_dir=(0, 0, 1)))
+    A.add(Component("saddle", shell, Bom("", "サドル（ショートノーズ・溝付き）", False, standard="7 mm rails",
+                                         mass_g=170.0), {}, (0.12, 0.12, 0.12)), "seat").loc = sad_loc
+    A.add(Component("saddle_rails", rails, Bom("", "サドルレール Ø7（サドルに含む）", False, "Ti/CrMo 管", standard="7 mm rails",
+                                               mass_g=50.0), {}, STEEL_), "seat").loc = sad_loc
+    collar, cbolt = fittings.seat_clamp(k, cfg.frame.st_od)
+    cl_loc = Location(Plane(origin=k.seat_top - s * 14, x_dir=Vector(s.Z, 0, -s.X), z_dir=s))
+    A.add(Component("seat_clamp", collar, Bom("AC-2110", "シートクランプ", True, "A6061-T6", "機械加工＋アルマイト",
+                                              "31.8 / M5", density_g_cm3=2.7), {}, (0.1, 0.1, 0.11)), "seat").loc = cl_loc
+    A.add(Component("seat_clamp_bolt", cbolt, Bom("", "シートクランプボルト M5", False, "SUS304", standard="M5x13",
+                                                  density_g_cm3=7.9), {}, STEEL_), "seat").loc = cl_loc
     _to_right_hand_drive(A)
     return A
+
+
+STEEL_ = (0.62, 0.64, 0.66)
+
+
+def _grow_band(p):
+    """Room round the lever's clamp band (Ø29 x 16) so the tape stops at it."""
+    from build123d import Cylinder
+    return Plane(origin=p, z_dir=(0, 1, 0)) * Pos(0, 0, -8.5) * Cylinder(14.8, 17.0, align=fittings.C3)
 
 
 def _to_right_hand_drive(A):

@@ -19,7 +19,7 @@ class FeaResult:
     max_disp_mm: float
 
 
-def mesh_shape(shape, h, curvature=12):
+def mesh_shape(shape, h, curvature=12, algorithm=None):
     import gmsh
     from skfem import MeshTet
     with tempfile.TemporaryDirectory() as td:
@@ -31,6 +31,8 @@ def mesh_shape(shape, h, curvature=12):
             gmsh.model.occ.importShapes(path); gmsh.model.occ.synchronize()
             gmsh.option.setNumber("Mesh.MeshSizeMax", h); gmsh.option.setNumber("Mesh.MeshSizeMin", h / 3)
             gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", curvature)
+            if algorithm:                       # 1 = MeshAdapt: robust on long narrow (ruled) faces
+                gmsh.option.setNumber("Mesh.Algorithm", algorithm)
             gmsh.model.mesh.generate(3)
             _, xyz, _ = gmsh.model.mesh.getNodes()
             _, _, conn = gmsh.model.mesh.getElements(3)

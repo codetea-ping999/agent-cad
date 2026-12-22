@@ -15,20 +15,34 @@ from OCP.BRepBndLib import BRepBndLib
 # Pairs that are joined, clamped, pressed, threaded or meshing by design (glob patterns, either order).
 JOINED = [
     ("frame", "lower_bearing"), ("frame", "upper_bearing"), ("frame", "bb_cup_*"), ("frame", "seatpost"),
-    ("frame", "seat_clamp"), ("frame", "rd_hanger"), ("frame", "rear_thru_axle"), ("frame", "rear_hub"),
+    ("frame", "seat_clamp"), ("frame", "rd_hanger"), ("frame", "rear_thru_axle"), ("frame", "rear_hub_axle"),
     ("frame", "fd"), ("frame", "caliper_rear"), ("fork", "crown_race"), ("fork", "lower_bearing"),
     ("fork", "upper_bearing"), ("fork", "top_cover"), ("fork", "spacer"), ("fork", "stem_*"), ("fork", "top_cap"),
-    ("fork", "front_hub"), ("fork", "front_thru_axle"), ("fork", "caliper_front"), ("crown_race", "lower_bearing"),
-    ("upper_bearing", "top_cover"), ("top_cover", "spacer"), ("spacer", "stem_*"), ("stem_*", "top_cap"),
-    ("stem_body", "stem_faceplate"), ("stem_*", "handlebar"), ("handlebar", "lever_*"), ("lever_*", "brake_blade_*"),
-    ("*_hub", "*_thru_axle"), ("*_hub", "*_rotor"), ("*_hub", "*_spoke_*"), ("*_rim", "*_spoke_*"),
-    ("*_rim", "*_tyre"), ("rear_hub", "cog_*"), ("rear_thru_axle", "rd_hanger"), ("cog_*", "cog_*"),
+    ("fork", "front_hub_axle"), ("fork", "front_thru_axle"), ("fork", "caliper_front"), ("crown_race", "lower_bearing"),
+    ("upper_bearing", "top_cover"), ("top_cover", "spacer"), ("top_cover", "stem_*"), ("spacer", "stem_*"),
+    ("stem_*", "top_cap"), ("stem_body", "stem_faceplate"), ("stem_*", "handlebar"), ("handlebar", "lever_*"),
+    ("handlebar", "bar_*"), ("bar_tape_*", "lever_*"), ("bar_tape_*", "bar_plug_*"), ("lever_*", "brake_blade_*"),
+    ("*_hub_axle", "*_thru_axle"), ("*_hub_axle", "*_hub_bearing_*"), ("*_hub", "*_hub_bearing_*"),
+    ("rear_freehub", "rear_hub_bearing_*"), ("*_hub", "*_rotor"), ("*_hub", "*_rotor_bolt_*"),
+    ("*_rotor", "*_rotor_bolt_*"), ("*_hub", "*_spoke_*"), ("*_rim", "*_spoke_*"), ("*_rim", "*_valve"),
+    ("*_rim", "*_tyre"), ("rear_freehub", "cog_*"), ("rear_thru_axle", "rd_hanger"), ("cog_*", "cog_*"),
     ("crank_*", "crank_spindle"), ("crank_*", "bb_cup_*"), ("crank_spindle", "bb_cup_*"), ("crank_right", "chainring_*"),
-    ("chainring_*", "chainring_*"), ("crank_*", "pedal_*"), ("chain_*", "chain_*"), ("chain_*", "chainring_*"),
-    ("chain_*", "cog_*"), ("chain_*", "rd_pulley_*"), ("rd_pulley_*", "rd_cage"), ("rd_body", "rd_cage"),
-    ("rd_body", "rd_hanger"), ("seatpost", "saddle"), ("seatpost", "seat_clamp"), ("caliper_*", "*_rotor"),
-    ("fd", "chain_*"),
+    ("crank_preload_ring", "crank_spindle"), ("crank_preload_ring", "bb_cup_*"), ("crank_preload_ring", "crank_left"),
+    ("ring_bolt_*", "chainring_*"), ("ring_bolt_*", "crank_right"), ("crank_*", "pedal_*"), ("chain_*", "chain_*"),
+    ("chain_*", "chainring_*"), ("chain_*", "cog_*"), ("chain_*", "rd_pulley_*"), ("rd_pulley_*", "rd_cage"),
+    ("rd_body", "rd_cage"), ("rd_body", "rd_hanger"), ("seatpost", "post_*"), ("post_*", "post_*"),
+    ("post_*", "saddle_rails"), ("saddle", "saddle_rails"), ("seat_clamp", "seat_clamp_bolt"), ("caliper_*", "caliper_*_pad_*"),
 ]
+# Of those, the pairs whose solids share volume on purpose: threads (modelled at tap-drill / major
+# diameter), rollers seated in teeth, tyre beads squeezed by the rim. Any other joined pair must be a
+# real fit: touching, but not running into each other (joints()).
+OVERLAP_OK = [
+    ("frame", "bb_cup_*"), ("*_hub", "*_rotor_bolt_*"), ("chain_*", "chain_*"), ("chain_*", "chainring_*"),
+    ("chain_*", "cog_*"), ("chain_*", "rd_pulley_*"), ("*_rim", "*_tyre"), ("rear_thru_axle", "rd_hanger"), ("*_rim", "*_valve"),
+    ("frame", "*_thru_axle"), ("fork", "*_thru_axle"), ("seat_clamp", "seat_clamp_bolt"), ("rd_body", "rd_hanger"),
+    ("rd_pulley_*", "rd_cage"),
+]
+CONTACT_TOL = 0.3            # parts closer than this count as touching, mm
 SAME_WHEEL_SPOKES = True     # crossing spokes touch at the last cross (interlaced) - not interference
 
 
@@ -63,21 +77,102 @@ def distance(a, b) -> float:
     return d.Value() if d.IsDone() else float("nan")
 
 
+def gap(a, b, reach) -> float:
+    """distance(a, b) if it is below about `reach`, else inf. Only faces whose boxes come within
+    reach of the other part are measured, which is what makes the frame affordable. For parts that
+    do not contain one another (interference() covers that)."""
+    from build123d import Compound
+    fa = [f for f in a.faces() if not _bbox(f, reach).IsOut(_bbox(b))]
+    if not fa:
+        return math.inf
+    ba = [_bbox(f, reach) for f in fa]
+    fb = [f for f in b.faces() if any(not q.IsOut(_bbox(f)) for q in ba)]
+    if not fb:
+        return math.inf
+    return distance(Compound(children=fa), Compound(children=fb))
+
+
 def interference(A, tol_mm3=0.5):
     placed = {c.name: c.placed() for c in A.components}
     boxes = {n: _bbox(s) for n, s in placed.items()}
     names = list(placed)
-    hits, tested = [], 0
-    for i, a in enumerate(names):
-        for b in names[i + 1:]:
-            if boxes[a].IsOut(boxes[b]) or joined(a, b):
-                continue
-            tested += 1
-            v = common_volume(placed[a], placed[b])
-            if not (v <= tol_mm3):
-                hits.append({"a": a, "b": b, "volume_mm3": round(v, 2)})
+    pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:]
+             if not boxes[a].IsOut(boxes[b]) and not joined(a, b)]
+    hits, tested = [], len(pairs)
+    for (a, b), v in zip(pairs, _pairs(common_volume, placed, pairs)):
+        if not (v <= tol_mm3):
+            hits.append({"a": a, "b": b, "volume_mm3": round(v, 2)})
     return {"rule": "interference", "pairs_tested": tested, "hits": hits, "pass": not hits,
             "basis": f"部品間の共通体積 ≤ {tol_mm3} mm3（締結・圧入・かみ合いの組は除外: checks.JOINED）"}
+
+
+def _pairs(fn, placed, pairs):
+    """[fn(shape a, shape b)] over the pairs, in forked worker processes (OCCT is single-threaded)."""
+    import multiprocessing as mp
+    import os
+    n = min(4, os.cpu_count() or 1)
+    if n < 2 or len(pairs) < 40 or "fork" not in mp.get_all_start_methods():
+        return [fn(placed[a], placed[b]) for a, b in pairs]
+    global _WORK
+    _WORK = (fn, placed, pairs)
+    with mp.get_context("fork").Pool(n) as pool:
+        out = pool.map(_one, range(len(pairs)), chunksize=4)
+    _WORK = None
+    return out
+
+
+_WORK = None
+
+
+def _one(i):
+    fn, placed, pairs = _WORK
+    a, b = pairs[i]
+    return fn(placed[a], placed[b])
+
+
+def _match(a, b, pairs):
+    return any((fnmatch(a, p) and fnmatch(b, q)) or (fnmatch(a, q) and fnmatch(b, p)) for p, q in pairs)
+
+
+def joints(A, tol_mm3=20.0):
+    """Are the parts that are meant to be joined really joined?
+
+    * overlap: joined pairs that are not threads or meshing teeth must not run into each other.
+    * floating: following the contacts (gap <= CONTACT_TOL) from the frame has to reach every part.
+    The first design passed the interference check with a 50T ring that touched nothing and a seat
+    tube bore 2.2 mm larger than the post, because joined pairs were skipped altogether."""
+    placed = {c.name: c.placed() for c in A.components}
+    boxes = {n: _bbox(s, CONTACT_TOL) for n, s in placed.items()}
+    names = list(placed)
+    touch = {n: set() for n in names}
+    pairs = [(a, b) for i, a in enumerate(names) for b in names[i + 1:]
+             if not boxes[a].IsOut(boxes[b]) and joined(a, b) and not ("_spoke_" in a and "_spoke_" in b)]
+    over, tested = [], len(pairs)
+    hit = [ab for ab, d in zip(pairs, _pairs(distance, placed, pairs)) if d <= CONTACT_TOL]
+    for a, b in hit:
+        touch[a].add(b)
+        touch[b].add(a)
+    fits = [ab for ab in hit if not _match(*ab, OVERLAP_OK)]
+    for (a, b), v in zip(fits, _pairs(common_volume, placed, fits)):
+        if not v <= tol_mm3:
+            over.append({"a": a, "b": b, "volume_mm3": round(v, 1)})
+    seen, todo = {"frame"}, ["frame"]
+    while todo:
+        for m in touch[todo.pop()] - seen:
+            seen.add(m)
+            todo.append(m)
+    floating = [n for n in names if n not in seen]
+    return {"rule": "joints", "pairs_tested": tested, "overlap": over, "floating": floating,
+            "pass": not over and not floating,
+            "basis": f"接合する組: 食い込み ≤ {tol_mm3:g} mm3（ねじ・歯のかみ合いは除外）、かつ全部品がフレームから隙間 "
+                     f"≤ {CONTACT_TOL} mm の接触でつながっている"}
+
+
+REACH = 15.0                 # clearances are measured up to this gap, mm
+
+
+def _near_gap(a, b):
+    return gap(a, b, REACH)
 
 
 def clearances(A):
@@ -100,21 +195,20 @@ def clearances(A):
     ]
     placed = {c.name: c.placed() for c in A.components}
     out = []
+    todo = {}
     for key, pa, pb, lim, basis in rules:
-        A_ = [n for n in placed if fnmatch(n, pa)]
-        B_ = [n for n in placed if fnmatch(n, pb)]
-        best = (math.inf, None, None)
-        for a in A_:
+        B_ = {n: _bbox(placed[n]) for n in placed if fnmatch(n, pb)}
+        for a in (n for n in placed if fnmatch(n, pa)):
             ba = _bbox(placed[a], lim + 20)
-            for b in B_:
-                if ba.IsOut(_bbox(placed[b])):
-                    continue
-                d = distance(placed[a], placed[b])
-                if d < best[0]:
-                    best = (d, a, b)
-        v = best[0]
+            todo.setdefault(key, []).extend((a, b) for b, bb in B_.items() if not ba.IsOut(bb))
+    flat = [ab for ps in todo.values() for ab in ps]
+    dist = dict(zip(flat, _pairs(_near_gap, placed, flat)))
+    for key, pa, pb, lim, basis in rules:
+        best = min(((dist[ab], *ab) for ab in todo.get(key, [])), default=(math.inf, None, None))
+        far = REACH < best[0] < math.inf            # gap() is exact only within its reach
+        v = REACH if far else best[0]
         out.append({"rule": f"clearance.{key}", "value_mm": None if v == math.inf else round(v, 2),
-                    "limit_mm": lim, "between": [best[1], best[2]], "pass": v >= lim, "basis": basis})
+                    "limit_mm": lim, "at_least": far, "between": [best[1], best[2]], "pass": v >= lim, "basis": basis})
     return out
 
 
@@ -148,10 +242,11 @@ def run(A, steer_check=True, geometry_only=False):
     res = {"fit": fit_checks(A)}
     if not geometry_only:
         res["interference"] = interference(A)
+        res["joints"] = joints(A)
         res["clearances"] = clearances(A)
     ok = all(c["pass"] for c in res["fit"])
     if not geometry_only:
-        ok = ok and res["interference"]["pass"] and all(c["pass"] for c in res["clearances"])
+        ok = ok and res["interference"]["pass"] and res["joints"]["pass"] and all(c["pass"] for c in res["clearances"])
     if getattr(A.cfg, "rider", None) is not None:
         from . import ergonomics
         res["ergonomics"] = ergonomics.checks(A, A.cfg.rider, A.cfg.design.fit.targets)
