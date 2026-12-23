@@ -7,7 +7,7 @@ interface only.
 from __future__ import annotations
 import math
 from build123d import (Plane, Cylinder, Box, Pos, Align, Location, Vector, RectangleRounded, loft, Sphere, Circle,
-                       extrude, SlotOverall)
+                       extrude, SlotOverall, Spline)
 
 C3 = (Align.CENTER, Align.CENTER, Align.MIN)
 CC = (Align.CENTER, Align.CENTER, Align.CENTER)
@@ -45,25 +45,29 @@ def caliper(mount_world: Location, axle_world: Vector, rotor_y: float, rotor_r: 
     return body, pads
 
 
+# hood stations: (along the hood, bottom, top, width) from the band on the bar, up = away from the bar.
+# The rear end is flush with the taped ramp and wraps the bar, the top climbs to the pommel
+# (rider.HOOD_GRIP_UP: the hand's centre at x = 25), the underside sweeps up in front of the bar.
+HOOD = ((-16, -15.5, 15.5, 30.5), (-4, -17, 20, 32), (10, -18, 29, 32), (25, -15, 36, 31), (40, -3, 39, 29),
+        (56, 9, 42.5, 28), (71, 18, 50, 28), (83, 27, 57, 26), (90, 35, 57, 21), (94, 40, 54, 12))
+BLADE_PIVOT = (72.0, 30.0)        # blade pivot inside the hood (along, up)
+BLADE_T = 12.0                    # blade thickness fore-aft where the fingers pull
+
+
 def lever(bar_pt: Vector, tangent: Vector, side: int, yaw_deg: float = 0.0):
-    """Road shift/brake lever body on the hood: clamp band on the bar and the hood forward of
-    it, waisted where the hand wraps it and rising to a nose that stops the hand sliding off.
-    The blade is a separate part (lever_blade) so its gap to the bar is checked.
+    """Road shift/brake lever body: hood wrapped round the bar, flush with the ramp, rising to
+    the pommel; the inside is cut to the bar by the assembly. The blade is a separate part
+    (lever_blade) so its gap to the bar is checked.
 
     yaw_deg turns the hood's nose toward the bike's centre about the hood's up axis (an
     "inward-angled" hood, as on current Shimano road levers): the hand on the hood then
     lines up better with the forearm, which comes in from the elbow (see posture.wrist)."""
     t, up = _hood_axes(tangent, side, yaw_deg)
     secs = []
-    #         along t, bottom, top, width: the top is 38 mm above the bar axis at the hand (rider.HOOD_GRIP_UP)
-    for x, z0, z1, w in ((-2, 5, 37, 31), (18, 4, 38.5, 28), (38, 3, 40, 27), (54, -4, 50, 29), (67, 2, 56, 24)):
+    for x, z0, z1, w in HOOD:
         o = bar_pt + t * x + up * ((z0 + z1) / 2)
-        secs.append(Plane(origin=o, x_dir=t.cross(up) * -1, z_dir=t) * RectangleRounded(w, z1 - z0, 0.42 * min(w, z1 - z0)))
-    hood = loft(secs, ruled=False)
-    band = Plane(origin=bar_pt, z_dir=Vector(0, 1, 0)) * (Cylinder(14.5, 16, align=CC) - Cylinder(11.95, 20, align=CC))
-    bore = Plane(origin=bar_pt, z_dir=Vector(0, 1, 0)) * Cylinder(14.0, 60, align=CC)
-    hood = max((hood - bore).solids(), key=lambda q: q.volume)
-    return hood + band
+        secs.append(Plane(origin=o, x_dir=t.cross(up) * -1, z_dir=t) * RectangleRounded(w, z1 - z0, 0.44 * min(w, z1 - z0)))
+    return loft(secs, ruled=False).solids()[0]
 
 
 def _hood_axes(tangent: Vector, side: int = 1, yaw_deg: float = 0.0):
@@ -79,23 +83,24 @@ def _hood_axes(tangent: Vector, side: int = 1, yaw_deg: float = 0.0):
     return t, up
 
 
-def blade_top(bar_pt: Vector, tangent: Vector, side: int = 1, yaw_deg: float = 0.0) -> Vector:
-    """Pivot end of the brake blade: the front underside of the hood."""
+def blade_line(bar_pt: Vector, tangent: Vector, m: Vector, side: int = 1, yaw_deg: float = 0.0):
+    """Centre line of the brake blade in the side view: from its pivot under the pommel, down
+    past `m` (the point set by the lever reach) with the tip flicked forward."""
     t, up = _hood_axes(tangent, side, yaw_deg)
-    return bar_pt + t * 58.0 + up * 2.0
+    top = bar_pt + t * BLADE_PIVOT[0] + up * BLADE_PIVOT[1]
+    P = lambda x, z: Vector(x, top.Y, z)
+    return Spline(top, P(m.X, m.Z), P(m.X + 1.0, m.Z - 28.0), P(m.X + 9.0, m.Z - 56.0),
+                  tangents=[Vector(m.X - top.X + 2.0, 0, m.Z - top.Z).normalized(), Vector(0.5, 0, -1.0).normalized()])
 
 
-def lever_blade(top: Vector, bottom: Vector, y: float):
-    """Brake blade from the hood pivot `top` to its tip `bottom` (both on the blade's centre
-    line, side view): 14 mm deep x 20 mm wide where the fingers pull, slimmer at both ends."""
-    d = Vector(bottom.X - top.X, 0, bottom.Z - top.Z)
-    L = d.length
-    x = Vector(d.Z, 0, -d.X).normalized()          # fore-aft across the blade
+def lever_blade(line):
+    """Curved brake blade along `line`: broad where the fingers pull, slim at the tip."""
     secs = []
-    for f, w, h in ((0.0, 13.0, 15.0), (0.35, 14.0, 18.0), (0.65, 14.0, 20.0), (1.0, 10.0, 16.0)):
-        secs.append(Plane(origin=Vector(top.X, y, top.Z) + d * f, x_dir=x, z_dir=d.normalized()) *
-                    RectangleRounded(w, h, 0.4 * w))
-    return loft(secs, ruled=True)
+    for f, w, h in ((0.0, 13.0, 14.0), (0.22, 13.0, 16.0), (0.45, BLADE_T, 20.0), (0.72, 10.0, 21.0), (0.93, 8.0, 17.0), (1.0, 6.0, 11.0)):
+        d = line.tangent_at(f)
+        x = Vector(d.Z, 0, -d.X).normalized()      # fore-aft across the blade
+        secs.append(Plane(origin=line.position_at(f), x_dir=x, z_dir=d) * RectangleRounded(w, h, 0.42 * min(w, h)))
+    return loft(secs, ruled=False).solids()[0]
 
 
 def bar_tape(p, side, t=2.2, start=6.0):
@@ -202,14 +207,19 @@ def saddle(width=142.0):
     """Short-nose saddle in its own frame: origin at the rail clamp point, X forward (nose),
     Z up. The top is level under the sit bones (rider.SIT_LOCAL is on it), with a relief
     channel along the middle. Returns (shell, rails)."""
-    #        x, width, top z, thickness
-    st = [(-128, 0.72, 46.5, 12), (-105, 0.95, 46.0, 18), (-70, 1.0, 44.8, 21), (-30, 0.88, 44.0, 21), (10, 0.56, 43.6, 21),
-          (55, 0.34, 43.0, 21), (100, 0.29, 41.5, 19), (127, 0.24, 38.0, 12)]
-    secs = []
-    for x, fw, top, th in st:
-        w = width * fw
-        secs.append(Plane(origin=(x, 0, top - th / 2), x_dir=(0, 1, 0), z_dir=(1, 0, 0)) * RectangleRounded(w, th, min(w, th) / 2 - 0.6))
-    shell = loft(secs)
+    #        x, width, top z, depth of the skirt
+    st = [(-130, 0.60, 48.5, 14), (-118, 0.86, 48.0, 23), (-95, 0.99, 46.6, 28), (-65, 1.0, 45.0, 29), (-30, 0.86, 44.0, 26),
+          (10, 0.55, 43.6, 22), (55, 0.34, 43.0, 21), (95, 0.28, 41.0, 20), (118, 0.24, 37.5, 17), (128, 0.17, 34.5, 12)]
+
+    def body(inset, roof, use):
+        out = []
+        for x, fw, top, th in use:
+            w, h, z1 = width * fw - 2 * inset, th - roof, top - roof
+            h = h + (4 if roof else 0)             # the hollow opens downward
+            out.append(Plane(origin=(x, 0, z1 - h / 2), x_dir=(0, 1, 0), z_dir=(1, 0, 0)) *
+                       RectangleRounded(w, h, 0.46 * min(w, h)))
+        return loft(out).solids()[0]
+    shell = body(0, 0, st) - body(7.0, 13.0, st[2:6])
     shell = shell - Pos(-15, 0, 38) * extrude(SlotOverall(190, 17), 20)
     rails = None
 
@@ -217,7 +227,7 @@ def saddle(width=142.0):
         v = b - a
         return Plane(origin=a, z_dir=v.normalized()) * Cylinder(3.5, v.length, align=C3)
     for s in (1, -1):
-        P = [Vector(-110, s * 34, 33), Vector(-70, s * 22, 4), Vector(58, s * 22, 4), Vector(104, s * 9, 30)]
+        P = [Vector(-106, s * 32, 37), Vector(-66, s * 22, 4), Vector(58, s * 22, 4), Vector(102, s * 8, 28)]
         r = tube(P[0], P[1]) + tube(P[1], P[2]) + tube(P[2], P[3]) + Pos(*P[1]) * Sphere(3.5) + Pos(*P[2]) * Sphere(3.5)
         rails = r if rails is None else rails + r
     return shell, rails - shell

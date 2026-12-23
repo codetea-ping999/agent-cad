@@ -4,8 +4,8 @@
     bike.bom(), bike.mass_g()
     write(bike, "out/bike")             # STEP AP242 assembly, BOM (CSV/JSON), renders
 
-Reused released parts: the stem (AC-1001/1002, case stem90_6061) and the drop bar
-(AC-1301, drop420_7075) come from agent_cad.parts unchanged; this module only places them.
+The stem is the released part (AC-1001/1002, case stem90_6061). The drop bar is AC-1303: the
+AC-1302 family with a round drop (rider.road_bar), built by agent_cad.parts.handlebar.
 """
 from __future__ import annotations
 import math
@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from build123d import Location, Vector, Rot, Pos, Plane
 from .core import Assembly, Component, Bom, Port, compatible, MateError
 from .geometry import FrameGeometry, solve
-from .rider import HOOD_GRIP_UP
+from .rider import HOOD_GRIP_UP, road_bar
 from .standards import ROAD_DISC
 from . import frame as frame_mod, fork as fork_mod, headset, wheels, drivetrain as dt, fittings
 from ..parts import stem as stem_mod, handlebar as hb_mod
@@ -27,7 +27,7 @@ class BikeConfig:
     frame: frame_mod.FrameParams = field(default_factory=frame_mod.FrameParams)
     fork: fork_mod.ForkParams = field(default_factory=fork_mod.ForkParams)
     stem: StemParams = field(default_factory=StemParams)            # = released case stem90_6061 (AC-1001)
-    bar: HandlebarParams = field(default_factory=HandlebarParams)   # = released case drop420_7075 (AC-1301)
+    bar: HandlebarParams = field(default_factory=road_bar)      # AC-1303: round compact drop on the AC-1302 tops
     drive: dt.DriveState = field(default_factory=dt.DriveState)
     steer_deg: float = 0.0
     bar_roll_deg: float = 0.0          # bar rotated about its axis (+ = drops' ends up)
@@ -52,8 +52,8 @@ def config_for(r=None, targets=None, proportional=True, **kw) -> BikeConfig:
     if "frame" not in kw:          # tube set per size (frame.proportional_params)
         k = solve(replace(d.geometry, stem_length=d.stem.length, stem_angle=d.stem.angle_deg), std)
         kw["frame"] = frame_mod.proportional_params(k, r.mass_kg)
-    # finger span = reach + bar radius 11.9 + blade 14 must stay within the hand's reach (4 mm spare)
-    reach = max(30.0, min(45.0, d.fit.lever_reach_max - 11.9 - 14.0 - 4.0))
+    # finger span = reach + bar radius 11.9 + the blade must stay within the hand's reach (4 mm spare)
+    reach = max(30.0, min(45.0, d.fit.lever_reach_max - 11.9 - fittings.BLADE_T - 4.0))
     return BikeConfig(geometry=d.geometry, bar=d.bar, std=std, rider=r, design=d,
                       seatpost_setback=d.post_setback, lever_reach=reach, **kw)
 
@@ -100,7 +100,7 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
     A.add(Component("stem_faceplate", flip * faceplate, Bom("AC-1002", "ステム フェイスプレート（既存）", True,
                                                                     sp.material, "鍛造＋機械加工", "31.8",
                                                                     density_g_cm3=rho),
-                            dict(stem_ports), (0.79, 0.54, 0.24)), "cockpit")
+                            dict(stem_ports), (0.52, 0.56, 0.61)), "cockpit")
     A.mate("stem_body", "seat", below_stem, "top", steer)
     A.mate("stem_faceplate", "seat", below_stem, "top", steer)
     A.mate("top_cap", "seat", "stem_body", "top")
@@ -114,7 +114,7 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
     steer_world = _steer_about_axis(k, cfg.steer_deg)
     bar_unsteered = (steer_world.inverse() * Location(bar_world)).position
     bar_loc = steer_world * Location(bar_unsteered) * Rot(0, -cfg.bar_roll_deg, 0)
-    hbc = A.add(Component("handlebar", bar, Bom("AC-1301", "ドロップハンドル（既存）", True, bp.material,
+    hbc = A.add(Component("handlebar", bar, Bom("AC-1303", "ドロップハンドル（丸型コンパクト）", True, bp.material,
                                                  "スエージ＋回転引き曲げ＋T6", "31.8 / 23.8",
                                                  density_g_cm3=hb_mod.density(bp)),
                           {"clamp": bar_port}, (0.12, 0.12, 0.13)), "cockpit")
@@ -130,16 +130,12 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
         tang = tw.position - pw.position
         nm = "right" if side > 0 else "left"
         lv = fittings.lever(pw.position, tang, side, cfg.hood_yaw_deg)
-        # brake blade: from the hood pivot to a tip lever_reach (+ half blade) ahead of the drop
-        q_end, _ = l2.point(l2.length)
-        drop_mid = bar_loc * Location(Vector(*l2.point(l2.length / 2)[0]))
-        top = fittings.blade_top(pw.position, tang, side, cfg.hood_yaw_deg)
-        # blade line: hood pivot -> lever_reach (+ half blade) ahead of the drop at its mid height
-        m = drop_mid.position + Vector(cfg.lever_reach + 7.0, 0, 0)
-        z_tip = (bar_loc * Location(Vector(*q_end))).position.Z - 20.0
-        f = (z_tip - top.Z) / (m.Z - top.Z)
-        tip = Location(Vector(top.X + f * (m.X - top.X), m.Y, z_tip))
-        blade = fittings.lever_blade(top, tip.position, top.Y)
+        # brake blade: lever_reach (+ half its thickness) ahead of the drop at its foremost point
+        drop_front = bar_loc * Location(Vector(*l2.point(l2.length / 2)[0]))
+        half = fittings.BLADE_T / 2
+        line = fittings.blade_line(pw.position, tang, drop_front.position + Vector(cfg.lever_reach + half, 0, 0), side,
+                                   cfg.hood_yaw_deg)
+        blade = fittings.lever_blade(line)
         lv = max((lv - blade - bar_loc * bar).solids(), key=lambda q: q.volume)     # hood seated on the bar, blade in its slot
         A.add(Component(f"lever_{nm}", lv,
                         Bom("", "STIレバー（油圧ディスク・12速）", False, standard="23.8 bar / hydraulic", mass_g=280.0),
@@ -148,7 +144,7 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
                         Bom("", "STIレバー ブレーキブレード", False, standard="(レバーに含む)", mass_g=0.0),
                         {}, (0.15, 0.15, 0.16)), "cockpit")
         tape, _ = fittings.bar_tape(bp, side)
-        tape = (bar_loc * tape) - lv - _grow_band(pw.position)
+        tape = (bar_loc * tape) - lv
         A.add(Component(f"bar_tape_{nm}", max(tape.solids(), key=lambda q: q.volume) if len(tape.solids()) == 1 else tape,
                         Bom("", "バーテープ 2.2 mm", False, standard="EVA/PU", density_g_cm3=0.45), {},
                         (0.11, 0.11, 0.12)), "cockpit")
@@ -164,11 +160,9 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
         A.hand_points.setdefault("tops", {})[nm] = ((bar_loc * Location(Vector(*q_tops))).position, Vector(*tg_tops))
         A.hand_points.setdefault("drops", {})[nm] = ((bar_loc * Location(Vector(*q_drop))).position, Vector(*tg_drop))
         A.hand_points.setdefault("hoods", {})[nm] = (A.hood_points[nm], t_h)
-        # lever reach as built: drop centreline -> blade rear face, horizontal, at the drop's mid height
-        a, b = top, tip.position
-        zm = drop_mid.position.Z
-        xb = a.X + (zm - a.Z) / (b.Z - a.Z) * (b.X - a.X)
-        A.levers[nm] = {"reach_mm": round(xb - 7.0 - drop_mid.position.X, 1)}
+        # lever reach as built: drop centreline -> blade rear face, horizontal, at the drop's foremost point
+        xb = min((line.position_at(i / 400) for i in range(401)), key=lambda q: abs(q.Z - drop_front.position.Z)).X
+        A.levers[nm] = {"reach_mm": round(xb - half - drop_front.position.X, 1)}
     # ---------------------------------------------------------------- wheels
     for which, parent, port in (("front", "fork", "front_axle"), ("rear", "frame", "rear_axle")):
         for c in wheels.build(k, which):
@@ -262,12 +256,6 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
 
 
 STEEL_ = (0.62, 0.64, 0.66)
-
-
-def _grow_band(p):
-    """Room round the lever's clamp band (Ø29 x 16) so the tape stops at it."""
-    from build123d import Cylinder
-    return Plane(origin=p, z_dir=(0, 1, 0)) * Pos(0, 0, -8.5) * Cylinder(14.8, 17.0, align=fittings.C3)
 
 
 def _to_right_hand_drive(A):

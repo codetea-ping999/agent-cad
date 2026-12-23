@@ -11,6 +11,7 @@ from build123d import Location
 from .rider import Rider, FitTargets, LEVELS, SIT_LOCAL, hip_xy, solve_torso, arm_ik, leg_cycle, kops_offset, _ang, _v
 from . import posture as posture3d
 from .drivetrain import crank_faces, PEDAL_STANCE
+from .fittings import BLADE_T
 
 
 def contact_points(A):
@@ -78,7 +79,7 @@ def checks(A, r: Rider, t: FitTargets = FitTargets()):
     bw = A.cfg.bar.width
     out.append(_rule("bar_width", bw - r.shoulder_w, (-30.0, 30.0), "ハンドル幅（芯々）− 肩峰幅", unit="mm"))
     lr = min(v["reach_mm"] for v in A.levers.values())
-    out.append(_rule("lever_span", lr + 11.9 + 14.0, (None, t.lever_reach_k * r.hand_len),
+    out.append(_rule("lever_span", lr + 11.9 + BLADE_T, (None, t.lever_reach_k * r.hand_len),
                      f"下ハンドル握りでの指の届き：バー後面からブレーキレバー前面まで ≤ {t.lever_reach_k}×手長"
                      "（AIST 手の寸法DB）", unit="mm"))
     out.append(_rule("lever_finger_gap", lr - 11.9, (15.0, None),

@@ -216,6 +216,11 @@ def pedal(k, side):
     prof = make_face(Polyline((-36, 2), (-30, 8), (14, 7), (38, 1), (38, -5), (10, -8), (-26, -9), (-36, -4), close=True))
     prof = Rot(180, 0, 0) * prof if s < 0 else prof
     body = pl(PEDAL_STANCE - 31) * extrude(prof, 62.0)          # turned over, the face looks outward
+    # seen from above: round toe, waisted sides, narrower heel (cleat hook)
+    zc = s * PEDAL_STANCE
+    plan = make_face(Polyline((39, zc - 15), (39, zc + 15), (30, zc + 26), (8, zc + 31), (-20, zc + 28), (-36, zc + 21),
+                              (-36, zc - 21), (-20, zc - 28), (8, zc - 31), (30, zc - 26), close=True))
+    body = body & (Plane(origin=(0, 0, 0), x_dir=(1, 0, 0), z_dir=(0, -1, 0)) * extrude(plan, 40.0, both=True))
     body = body - pl(PEDAL_STANCE - 31 + 44) * extrude(SlotCenterToCenter(20, 9), 30, both=True)
     body = body + pl(6) * Cylinder(8.5, PEDAL_STANCE + 31 - 6, align=al)
     return body + pl(0) * Cylinder(9.0, 6.0, align=al) + pl(-13) * Cylinder(7.0, 13.0, align=al)
@@ -394,7 +399,7 @@ def rear_derailleur(k, axle: Vector, d, st: DriveState, hanger_pt: Vector, cage_
     cage = None
     for side in (1, -1):
         pl = Plane(origin=(up.X, y + side * 4.2, up.Z), x_dir=cage_dir, z_dir=(0, 1, 0))
-        plate = pl * extrude(Pos(cage_len / 2, 0) * SlotCenterToCenter(cage_len, 2 * pr + 4), 0.5, both=True)
+        plate = pl * extrude(Pos(cage_len / 2, 0) * (SlotCenterToCenter(cage_len, 19) - SlotCenterToCenter(cage_len - 34, 8)), 0.5, both=True)
         cage = plate if cage is None else cage + plate
     for c in (up, lo):                                      # pulley bolts join the plates
         cage = cage + Plane(origin=(c.X, y - 4.2, c.Z), z_dir=(0, 1, 0)) * Cylinder(3.0, 8.4, align=C3)
@@ -402,7 +407,9 @@ def rear_derailleur(k, axle: Vector, d, st: DriveState, hanger_pt: Vector, cage_
     pk = Vector(hanger_pt.X, hanger_pt.Y + 10, hanger_pt.Z)
     pp = Vector(up.X + 8, max(y + 12, d.chainline + (len(d.cogs) - 1) / 2 * d.cog_pitch + 8), up.Z + 6)
     v = pp - pk
-    body = knuckle + Plane(origin=pk, z_dir=v.normalized()) * Box(20, 12, v.length, align=C3)
+    lk = Plane(origin=pk, z_dir=v.normalized())
+    body = knuckle + loft([lk * RectangleRounded(17, 12, 4), lk * Pos(0, 0, v.length * 0.5) * RectangleRounded(24, 12, 4),
+                           lk * Pos(0, 0, v.length) * RectangleRounded(17, 12, 4)])
     body = body + Plane(origin=(up.X, y + 4.7, up.Z), z_dir=(0, 1, 0)) * Cylinder(10, pp.Y + 6 - (y + 4.7), align=C3)
     return body, cage, pulleys, (up, lo, pr, y)
 
@@ -426,15 +433,16 @@ def front_derailleur(k, d, mount: Location, ring_c: Vector, st: DriveState):
     zc = ring_z(d, st.ring)
     a = math.radians(102.0)
     cx, cz = ring_c.X + (rr + 12) * math.cos(a), ring_c.Z + (rr + 12) * math.sin(a)
+    # cage plates follow the big ring: an arc 4..18 mm outside its pitch circle, longer behind
     body = None
     for dy in (-4.6, 5.4):
-        pl = Plane(origin=(cx, zc + dy, cz), x_dir=(1, 0, 0), z_dir=(0, 1, 0))
-        plate = pl * Rot(0, 0, -12) * extrude(SlotCenterToCenter(56, 14), 0.5, both=True)
+        pts = [(ring_c.X + (rr + q) * math.cos(math.radians(w)), -(ring_c.Z + (rr + q) * math.sin(math.radians(w))))
+               for q, ws in ((4.0, range(84, 119, 3)), (18.0, range(116, 85, -3))) for w in ws]
+        plate = Plane(origin=(0, zc + dy, 0), x_dir=(1, 0, 0), z_dir=(0, 1, 0)) * extrude(make_face(Polyline(*pts, close=True)), 0.5, both=True)
         body = plate if body is None else body + plate
     m = mount.position
     y0 = m.Y
     clamp = Plane(origin=(m.X, y0, m.Z), z_dir=(0, 1, 0)) * Box(22, 16, 10, align=C3)
-    Vector(cx, 0, cz + 9)
     arm_len = (zc + 5.9) - y0
     link = Plane(origin=(cx, y0, cz + 9), z_dir=(0, 1, 0)) * Box(22, 10, arm_len, align=C3)
     v = Vector(m.X - cx, 0, m.Z - (cz + 9))

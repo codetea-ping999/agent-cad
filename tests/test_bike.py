@@ -62,7 +62,7 @@ def test_bike_builds_valid(bike):
 def test_bike_bom(bike):
     rows = bike.bom()
     nums = {r["number"] for r in rows}
-    for n in ("AC-2100", "AC-2200", "AC-1001", "AC-1002", "AC-1301", "AC-2401", "AC-2501", "AC-2701"):
+    for n in ("AC-2100", "AC-2200", "AC-1001", "AC-1002", "AC-1303", "AC-2401", "AC-2501", "AC-2701"):
         assert n in nums
     spokes = [r for r in rows if r["name"].startswith("スポーク")]
     assert sum(r["qty"] for r in spokes) == 48

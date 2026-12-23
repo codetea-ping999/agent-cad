@@ -70,6 +70,7 @@ class HandlebarParams:
     r_drop: float = 40.0          # B3
     hood_bend_deg: float = 90.0   # a2; B3 = 180 - a2 so the drop ends run horizontally back
     drop_len: float = 85.0        # L3
+    drop_end_deg: float = 0.0     # drop ends fall toward the rear by this much (B3 = 180 - a2 - this)
     material: str = "A7075-T6"
     density_g_cm3: float = 0.0    # 0 -> from the material table
     mass_target_g: float = 285.0
@@ -111,7 +112,7 @@ class Seg:
 
 
 def bend_angles(p):
-    return 90.0 + p.sweep_deg, p.hood_bend_deg, 180.0 - p.hood_bend_deg
+    return 90.0 + p.sweep_deg, p.hood_bend_deg, 180.0 - p.hood_bend_deg - p.drop_end_deg
 
 
 def _half(p, L, side=1):

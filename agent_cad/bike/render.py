@@ -43,6 +43,10 @@ def render(items, path, view="three_quarter", size=(1800, 1200), tol=0.15, zoom=
     pl.camera.position = c - d * 4000
     pl.camera.up = up
     pl.reset_camera()
+    if focus is not None:                       # reset_camera aims at the middle of the whole scene
+        pl.camera.focal_point = c
+        pl.camera.position = c - d * 4000
+        pl.renderer.ResetCameraClippingRange()
     if size[0] > size[1]:                       # parallel scale is the half height: keep tall parts in the picture
         up_ = np.array(up, float) - np.dot(up, d) * d
         ext = np.array([b[1] - b[0], b[3] - b[2], b[5] - b[4]])

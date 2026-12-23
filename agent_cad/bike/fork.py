@@ -12,7 +12,9 @@ turns it about its Z axis.
 """
 from __future__ import annotations
 from dataclasses import dataclass
-from build123d import (Plane, Cylinder, Cone, Vector, Location, Box, Pos, Align, Circle, extrude, make_hull)
+import numpy as np
+from scipy.interpolate import PchipInterpolator
+from build123d import (Plane, Cylinder, Cone, Vector, Location, Box, Pos, Align, Circle, extrude, make_hull, Bezier)
 from .core import Component, Bom, Port
 from .geometry import Skeleton
 from .frame import _main_solid, _shaped
@@ -26,9 +28,10 @@ class ForkParams:
     steerer_wall_bot: float = 3.6 # at the crown race (butted over the cone)
     taper_top: float = 60.0       # steerer is 1-1/8" from this far below the head-tube top upward
     race_boss: float = 25.0       # the steerer's wall runs down through the crown to its lower face
-    crown_sec: tuple = (46.0, 21.0)   # section on the centre line (fore-aft, vertical)
-    shoulder_sec: tuple = (46.0, 26.0)
-    leg_top: tuple = (46.0, 27.0)     # leg section under the crown (fore-aft, across)
+    crown_od: float = 59.0        # crown collar under the head tube: flush with its lower end (60)
+    crown_sec: tuple = (56.0, 21.0)   # section on the centre line (fore-aft, vertical)
+    shoulder_sec: tuple = (52.0, 27.0)
+    leg_top: tuple = (47.0, 27.0)     # leg section under the crown (fore-aft, across)
     leg_mid: tuple = (36.0, 22.0)
     leg_bot: tuple = (28.5, 18.2)
     walls: tuple = (3.8, 4.2, 3.8, 1.6, 1.6)   # centre, shoulder, leg top, middle, bottom
@@ -68,6 +71,11 @@ def build(k: Skeleton, p: ForkParams = ForkParams(), stem_stack=40.0):
              + Pos(0, 0, zb) * Cone(d0 / 2 - tb, d1 / 2 - t, z_taper - zb, align=C3)
              + Pos(0, 0, z_taper) * Cylinder(d1 / 2 - t, Ls - z_taper + 1, align=C3))
     core = Pos(0, 0, -p.race_boss) * Cylinder(d0 / 2 + 2.5, p.race_boss, align=C3)
+    # collar under the head tube: as wide as the tube's lower end, then drawn in to the crown
+    rc = p.crown_od / 2
+    collar = (Pos(0, 0, -6.0) * Cylinder(rc, 6.0, align=C3)
+              + Pos(0, 0, -p.race_boss) * Cone(d0 / 2 + 3.0, rc, p.race_boss - 6.0, align=C3))
+    core = core + collar
     axle = Vector(k.g.fork_offset, 0, -k.g.fork_a2c)
     yd = fa.old / 2 + p.dropout_t / 2
     X = Vector(1, 0, 0)
@@ -78,16 +86,21 @@ def build(k: Skeleton, p: ForkParams = ForkParams(), stem_stack=40.0):
         bot = Vector(axle.X - 4, side * yd, axle.Z + 18)
         top = Vector(7, yc, -62.0)
         leg = (bot - top).normalized()
-        mid = top + (bot - top) * 0.5
         w0, w1, w2, w3, w4 = p.walls
         if side < 0:
             w3, w4 = w3 + p.brake_leg, w4 + p.brake_leg
-        st = [(Vector(5, 0, zc0), Vector(0, side, 0), *p.crown_sec, w0),
-              (Vector(5.5, side * 27.0, zc0 - 5.0), Vector(0, side * 0.86, -0.5), *p.shoulder_sec, w1),
-              (Vector(6.2, side * (p.leg_y_crown - 1.5), -38.0), Vector(0, side * 0.12, -1.0), *p.leg_top, w2),
-              (top, leg, *p.leg_top, w2)]
-        # shoulder and leg are separate lofts sharing the section at `top` (stations of similar
-        # spacing: one spline over all of them would overshoot)
+        # crown and shoulder: evenly spaced stations on a smooth centre line that runs into the leg's own
+        # line and taper before `top`, so the two lofts meet there without a crease
+        mid = top + (bot - top) * 0.5
+        taper = [(b - a) / (mid - top).length for a, b in zip(p.leg_top, p.leg_mid)]     # leg section per mm
+        x_ = lambda z: top.X + leg.X / leg.Z * (z - top.Z)            # on the leg's line in the side view
+        line = Bezier(Vector(x_(zc0), 0, zc0), Vector(x_(zc0), side * 30.0, zc0), top - leg * 34.0, top)
+        L = line.length
+        before = tuple(a - 24.0 * d for a, d in zip(p.leg_top, taper))
+        size = PchipInterpolator([0.0, 0.42 * L, L - 24.0, L],
+                                 np.array([(*p.crown_sec, w0), (*p.shoulder_sec, w1), (*before, w2), (*p.leg_top, w2)]))
+        n = max(4, round(L / 15.0))
+        st = [(line.position_at(j / n), line.tangent_at(j / n), *map(float, size(L * j / n))) for j in range(n + 1)]
         for o, i in (_shaped(st, xdir=X),
                      _shaped([(top, leg, *p.leg_top, w2), (mid, leg, *p.leg_mid, w3), (bot, leg, *p.leg_bot, w4)], xdir=X)):
             outs.append(o)

@@ -244,9 +244,11 @@ def run(A, steer_check=True, geometry_only=False):
         res["interference"] = interference(A)
         res["joints"] = joints(A)
         res["clearances"] = clearances(A)
+        from . import shape
+        res["shape"] = shape.checks(A)
     ok = all(c["pass"] for c in res["fit"])
     if not geometry_only:
-        ok = ok and res["interference"]["pass"] and res["joints"]["pass"] and all(c["pass"] for c in res["clearances"])
+        ok = ok and res["interference"]["pass"] and res["joints"]["pass"] and all(c["pass"] for c in res["clearances"] + res["shape"])
     if getattr(A.cfg, "rider", None) is not None:
         from . import ergonomics
         res["ergonomics"] = ergonomics.checks(A, A.cfg.rider, A.cfg.design.fit.targets)

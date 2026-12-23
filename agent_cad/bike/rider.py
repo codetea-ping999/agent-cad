@@ -388,6 +388,15 @@ def solve_fit(r: Rider = Rider(), t: FitTargets = FitTargets()) -> Fit:
 HOOD_GRIP_UP = 22.0
 
 
+def road_bar(**kw):
+    """The complete bike's drop bar (AC-1303): the AC-1302 family's tops, clamp and first two bends
+    (R40, so reach 80 / drop 125 and the hood position stay), then one long R74 bend into short
+    drop ends falling 8 deg to the rear -- the round "compact" curve of current road bars.
+    AC-1301 has three R40 bends of 90 deg, which looks square on a bike."""
+    from ..parts.handlebar import HandlebarParams
+    return HandlebarParams(**{**dict(r_drop=74.0, drop_end_deg=8.0, drop_len=55.0), **kw})
+
+
 def hood_offset(bar_params):
     """Hood grip point relative to the bar clamp centre (bar frame = world, bar level): the
     centre of the hand wrapped round the lever hood, 25 mm along the bar from the lever's band
@@ -554,10 +563,9 @@ def _proportional(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_
 
 def _design(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range) -> Design:
     from ..parts.stem import StemParams, frame as stem_frame
-    from ..parts.handlebar import HandlebarParams
     stem = stem or StemParams()
     fit = solve_fit(r, t)
-    bar = replace(bar or HandlebarParams(), width=fit.bar_width,
+    bar = replace(bar or road_bar(), width=fit.bar_width,
                   clamp_zone_w=BAR_CLAMP_ZONE.get(fit.bar_width, 110.0))
     notes = []
     # ---- seat: rail clamp under the sit point; seat angle puts the post axis post_setback ahead

@@ -36,7 +36,7 @@ class FrameParams:
     dt_od: float = 44.5
     dt_head: tuple = (49.0, 54.0)
     dt_bb: tuple = (58.0, 43.0)
-    dt_wall: tuple = (1.8, 1.0, 3.0)     # BB end / middle / head end (triple-butted)
+    dt_wall: tuple = (1.8, 1.4, 3.0)    # middle set by the bottle-boss holes; BB end / middle / head end (triple-butted)
     butt: float = 70.0            # butted end length, then 40 mm of transition
     st_od: float = 31.8           # seat tube round part; bore = seat post diameter
     st_bb: tuple = (46.0, 34.0)   # seat tube flared at the BB (across Y, fore-aft)
@@ -55,7 +55,8 @@ class FrameParams:
     cs_mid_y: float = 35.0        # |y| 140 mm behind the BB (passes inside the chainrings)
     ss_sec: tuple = (12.0, 16.0)  # seat stays (across, in-plane)
     ss_wall: float = 1.1
-    ss_st_y: float = 14.0         # seat stays at the seat tube (|y|), wishbone-free twin stays
+    ss_top: tuple = (8.5, 17.0)   # seat stays at the seat tube: flattened, so they end flush with its sides
+    ss_st_y: float = 11.4         # seat stays at the seat tube (|y|), wishbone-free twin stays
     ss_below_tt: float = 60.0     # seat-stay junction below the top-tube junction (dropped stays)
     ss_straight: float = 110.0    # seat stays keep the dropout width this far from the axle (rotor/caliper room)
     dropout_t: float = 7.0
@@ -78,7 +79,7 @@ class FrameParams:
 # grow for stiffness. Chainstays / seat stays stay: BB stiffness the same on every size.
 # dt_od / tt_od scale the shaped sections; strength.frame checks the result (ISO 4210-6).
 REF_RIDER_KG = 63.6
-REF_LEN = {"dt": 605.0, "tt": 528.7}         # BB -> down-tube/head junction; top-tube axis, p50
+REF_LEN = {"dt": 608.5, "tt": 528.7}         # BB -> down-tube/head junction; top-tube axis, p50
 TUBE_OD_RANGE = {"dt": (38.1, 50.8), "tt": (31.8, 38.1)}
 
 
@@ -120,8 +121,8 @@ def _shaped(stations, xdir=Vector(0, 1, 0), straight=False):
             x = (xdir - z * xdir.dot(z)).normalized()
             c = t if cut else 0.0
             faces.append(_sec(Plane(origin=q, x_dir=x, z_dir=z), w - 2 * c, h - 2 * c))
-        r = loft(faces, ruled=straight)
-        return r.solids()[0]
+        r = loft(faces, ruled=straight).solids()[0]
+        return r if r.volume > 0 else Solid(r.wrapped.Reversed())     # OCCT can return it inside out
     return solid(False), solid(True)
 
 
@@ -217,7 +218,13 @@ def build(k: Skeleton, p: FrameParams = FrameParams()):
         b = _y(ss_top + Vector(8 * math.cos(math.radians(k.g.seat_angle)), 0, 0), side * p.ss_st_y)
         m = _y(ax + ss_dir * p.ss_straight, side * (yd - 1.5))
         n_ = m + (b - m) * 0.5
-        tubes[f"ss{side}"] = _stay([a, m, n_, b + (b - m).normalized() * 4], [p.ss_sec] * 4, [p.ss_wall] * 4)
+        tubes[f"ss{side}"] = _stay([a, m, n_, b + (b - m).normalized() * 4], [p.ss_sec, p.ss_sec, tuple((a + b) / 2 for a, b in zip(p.ss_sec, p.ss_top)), p.ss_top], [p.ss_wall] * 4)
+    # the seat stays and the top tube end inside the seat tube: past its axis they would show on its far side
+    fwd = Vector(s.Z, 0, -s.X)
+    halves = {n_: Plane(origin=s * -100, x_dir=fwd * sg, z_dir=s) * Box(200, 200, 900, align=(Align.MIN, Align.CENTER, Align.MIN))
+              for n_, sg in (("ss1", 1), ("ss-1", 1), ("tt", -1))}
+    for n_, far in halves.items():
+        tubes[n_] = (tubes[n_][0] - far, tubes[n_][1])
     # --- dropouts: plates on each side, hull of bosses round the axle and the stay ends
     drops = []
     for side in (1, -1):
