@@ -27,5 +27,10 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      # CVE-2026-137940 (GHSA-rr9w-vmjp-9cg9): pillow ImageMath integer overflow
+      # (DoS via crafted TIFF). No fixed version exists, even in the latest 13.0.0.
+      # pillow is only a transitive dependency (matplotlib); agent-cad does not
+      # import PIL. Ignored for this single ID on the owner's decision (2026-12-23).
+      # Remove --ignore-vuln as soon as pillow publishes a fix, and re-check weekly.
       - name: pip-audit requirements.txt (/)
-        run: uvx pip-audit==2.10.1 -r requirements.txt
+        run: uvx pip-audit==2.10.1 -r requirements.txt --ignore-vuln CVE-2026-137940
