@@ -7,7 +7,8 @@ interface only.
 from __future__ import annotations
 import math
 from build123d import (Plane, Cylinder, Box, Pos, Align, Location, Vector, RectangleRounded, loft, Sphere, Circle,
-                       extrude, SlotOverall, Spline)
+                       extrude, SlotOverall, Spline, Polyline, make_face, revolve, Axis, Rot)
+from .rider import LEVER_S
 
 C3 = (Align.CENTER, Align.CENTER, Align.MIN)
 CC = (Align.CENTER, Align.CENTER, Align.CENTER)
@@ -73,13 +74,13 @@ def lever(bar_pt: Vector, tangent: Vector, side: int, yaw_deg: float = 0.0):
 def _hood_axes(tangent: Vector, side: int = 1, yaw_deg: float = 0.0):
     """Hood axes (forward along the hood, up) from the bar tangent at the clamp. `side` is
     the side as built (+1 = +Y); yaw turns the forward axis toward Y = 0."""
-    t = Vector(tangent.X, 0, tangent.Z).normalized() if abs(tangent.Y) < 0.99 else Vector(1, 0, 0)
+    t = tangent.normalized() if abs(tangent.Y) < 0.99 else Vector(1, 0, 0)      # toed-in bars: along the bar
     if t.X < 0:
         t = -t
-    up = Vector(-t.Z, 0, t.X)
+    up = (Vector(0, 0, 1) - t * t.Z).normalized()
     if yaw_deg:
         a = math.radians(yaw_deg)
-        t = (t * math.cos(a) + Vector(0, -side, 0) * math.sin(a)).normalized()   # rotate about `up`
+        t = (t * math.cos(a) - up.cross(t) * side * math.sin(a)).normalized()   # rotate about `up`
     return t, up
 
 
@@ -103,27 +104,29 @@ def lever_blade(line):
     return loft(secs, ruled=False).solids()[0]
 
 
+TAPE_FROM = 37.0                 # tape starts this far from the bar's centre: stem half 20 + room for a mount
+
+
 def bar_tape(p, side, t=2.2, start=6.0):
     """Bar tape over the bends and the drops, from the back of the lever band to 6 mm before the
-    end, and over the tops up to the butted zone; one side. Built with the bar's own path."""
+    end, and over the thick tops; one side. Built with the bar's own path."""
     from ..parts import handlebar as hb
     segs = hb.path(p, side)
     r0, r1 = p.grip_d / 2, p.grip_d / 2 + t
     out = []
     for s in segs[1:]:
         out.append(hb._seg_solid(s, r1, r0))
-    y0 = p.clamp_zone_w / 2 + p.taper_len + 4.0
     y1 = segs[0].length
-    if y1 > y0 + 5:
-        q = Vector(*segs[0].point(y0)[0])
-        tube = Cylinder(r1, y1 - y0, align=C3) - Cylinder(r0, y1 - y0, align=C3)
-        out.insert(0, Plane(origin=q, z_dir=Vector(*segs[0].point(y0)[1])) * tube)
+    # the tops: from TAPE_FROM off the centre (clear of the stem) over the thick grip and its taper
+    prof = lambda dr: [(hb.radii_at(p, y)[0] + dr, y) for y in (TAPE_FROM, p.clamp_zone_w / 2, p.clamp_zone_w / 2 + p.taper_len, y1)]
+    f = make_face(Polyline(*[(r, 0, y) for r, y in prof(t) + prof(0.0)[::-1]], close=True))
+    out.insert(0, Rot(-90 * side, 0, 0) * revolve(f, Axis.Z, 360))
     shp = out[0]
     for o in out[1:]:
         shp = shp + o
     # cleared round the lever band and hood
     b2 = [s for s in segs if s.name == "B2"][0]
-    q, _ = b2.point(8.0)
+    q, _ = b2.point(LEVER_S)
     return shp, Vector(*q)
 
 

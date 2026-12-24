@@ -20,6 +20,7 @@
 - `agent_cad/parts/housing.py`, `housing_drawing.py` 樹脂射出成形ハウジングとその図面
 - `agent_cad/process/molding.py`, `agent_cad/verify/molding_check.py` 射出成形金型（スライド・冷却・突出し）とそのチェック
 - `agent_cad/parts/handlebar.py`, `handlebar_drawing.py` ロードドロップハンドルとその図面
+- `agent_cad/parts/handlebar_family.py`, `handlebar_family_drawing.py`, `agent_cad/verify/family_check.py` ハンドルのサイズ展開（全サイズを同じ治工具で作れることをB-repで確認、CNC曲げデータ、一品多様図 AC-1302・エルゴノミック版 AC-1304）
 - `agent_cad/process/tube_bending.py`, `agent_cad/verify/tube_check.py` 管のスエージング・回転引き曲げの工程と治工具、そのチェック
 - `agent_cad/verify/handlebar_verify.py`, `agent_cad/fea/beam.py`, `bar_fea.py` ハンドルの強度検証（梁FEAとソリッドFEA）
 - `agent_cad/fastener.py`, `agent_cad/verify/fastener_check.py` ボルト締結計算（VDI 2230 簡易法・JIS B 1083）と各部品の継手
@@ -40,6 +41,7 @@ python -m scripts.make_diecast       # ダイカスト品・ダイカスト型
 python -m scripts.make_molding       # 樹脂ハウジング・射出成形金型・図面
 python -m scripts.make_handlebar     # ドロップハンドル・スエージ/曲げ型・図面
 python -m scripts.make_bike          # ロードバイク1台分の組立STEP・BOM・検査・画像を out/bike/ に出力
+python -m scripts.make_handlebar_family  # ハンドル サイズ展開 (幅380〜440)・治工具共用チェック・CNC曲げデータ・一品多様図
 python -m scripts.fastener_report    # 締結計算書（PDF/JSON）を out/fastener/ に出力
 python -m scripts.mesh_study         # メッシュ収束解析（約30分）を out/mesh/ に出力
 python -m scripts.verify_stem --set length=120 --set material=A7075-T6 --json out/v.json
@@ -255,7 +257,7 @@ python -m scripts.release revise AC-1101 "ハブ穴径変更"  # 出図済み図
 - 出図前チェック（すべて合格で検図済）：図面チェック（寸法と設計値の一致、はめあい、表題欄、レイアウト）、STEP受け渡しチェック、PMI の読み戻し、部品・型の設計/工程チェック、改訂の整合。型の図面は対応する製品図の図番と現行改訂を注記するので、製品が改訂されると型の指紋も変わり改訂が必要になる
 - 3D図面：STEP AP242 にセマンティック PMI（直径・半径・平行2面間・軸間距離と公差）を、測った面に結び付けて書き込む。勾配付きの壁を断面で測った寸法（根元寸法など）は結び付ける面がないので 2D のみとし、レポートの `pmi.not_linked` に出す
 - 型の2D：部品図は外形寸法・型合わせ面図・断面 A-A・穴表（冷却穴・ピン穴などを B-rep から数えて設計と照合）・材料・硬さ。キャビティ・コア形状と穴位置は3Dデータによる（CAM加工前提）。組立図は部品欄付き
-- ハンドルバー（AC-1301）と管の成形型（AC-5401 曲げ型組立 B2 段取り、AC-5402〜5409 曲げ型・クランプ型/インサート（直線・B2 倣い）・プレッシャー型・ワイパー型・ボールマンドレル、AC-5411/5412 スエージ型・マンドレル）を台帳に追加。型部品は各自の図面座標（外形を軸に合わせ、上面 Y = 0）で描く
+- ハンドルバー（AC-1301）と管の成形型（AC-5401 曲げ型組立 B2 段取り、AC-5402〜5409 曲げ型・クランプ型/インサート（直線・B2 倣い）・プレッシャー型・ワイパー型・ボールマンドレル、AC-5411/5412 スエージ型・マンドレル）を台帳に追加。エルゴノミックハンドル（AC-1303、サイズ展開 AC-1304）は、R40 の曲げ型・直線クランプ・ワイパー型・スエージ型を AC-1301 と共用し、下ハンドル R74 用の扇形の曲げ型ほか（AC-5421〜5427、5429、5432）を専用に持つ。型部品は各自の図面座標（外形を軸に合わせ、上面 Y = 0）で描く
 - ブラケット（AC-1101）の部品図を追加：鋳放し部 JIS B 0403 CT6、加工部 JIS B 0405-m、ハブ穴 φ16 H7 と裏面基準の直角度
 
 提出パッケージ（`out/release/`）：`<図番>[_<改訂>].pdf / .dxf / .step / _report.json`、`図面一覧表.pdf`、`drawing_list.csv`、`変更履歴.md`、`manifest.json`（全ファイルの SHA-256、指紋、各ゲートの結果）。
