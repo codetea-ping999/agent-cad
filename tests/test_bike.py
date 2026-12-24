@@ -3,7 +3,7 @@ The full interference sweep (~3 min) runs in scripts.make_bike; here a build plu
 cheap rules."""
 import math
 import pytest
-from build123d import Location
+from build123d import Location, Vector
 from agent_cad.bike.geometry import FrameGeometry, solve
 from agent_cad.bike.core import Component, Bom, Port, mate, MateError
 from agent_cad.bike import checks
@@ -84,6 +84,37 @@ def test_bike_key_clearances(bike):
     assert checks.distance(placed["rear_rotor"], placed["frame"]) >= 2.0
     assert checks.common_volume(placed["fork"], placed["frame"]) <= 0.5
     assert checks.distance(placed["brake_blade_right"], placed["handlebar"]) >= 10.0
+
+
+def test_flat_mounts_take_bought_brakes(bike):
+    """Threads and holes where SRAM's frame-fit drawing puts them: fork 70 mm apart, 23.5 mm from the axle, face
+    11 mm behind it; stay 34 mm apart, 36.5 mm from the axle, face 16 mm above it. The first design had 25 mm."""
+    import numpy as np
+    from build123d import GeomType
+    b = bike.cfg.std.brake
+    for part, port, (face, first), pitch, r in (("fork", "front_axle", (11.0, 23.5), 70.0, 2.1),
+                                                 ("frame", "rear_axle", (16.0, 36.5), 34.0, 3.6)):
+        c = bike[part]
+        m = c.ports["flat_mount_front" if part == "fork" else "flat_mount_rear"].loc
+        ax, x, z = c.ports[port].loc.position, m.x_axis.direction, m.z_axis.direction
+        assert (m.position - ax).dot(z) == pytest.approx(face, abs=0.01)
+        # the shape is mirrored to right-hand drive (y -> -y); the ports keep the build side
+        s = set()
+        for f in c.shape.faces().filter_by(GeomType.CYLINDER):
+            d = f.axis_of_rotation
+            if d is not None and f.radius and abs(f.radius - r) < 0.01 and abs(abs(d.direction.dot(z)) - 1) < 1e-3:
+                p = d.position
+                a = (Vector(p.X, ax.Y, p.Z) - ax).dot(x)
+                if 0 < a < 120:
+                    s.add(round(a * 2) / 2)
+                    assert abs(p.Y) == pytest.approx(abs(m.position.Y), abs=0.9)
+        assert max(s) - min(s) == pytest.approx(pitch, abs=0.5) and min(s) == pytest.approx(first, abs=0.5), (part, s)
+    assert (b.fm_pitch_front, b.fm_pitch_rear) == (70.0, 34.0)
+
+
+def test_brake_hoses_have_room(bike):
+    bad = [c for c in checks.hose_checks(bike) + checks.fit_checks(bike) if not c["pass"]]
+    assert not bad, bad
 
 
 def test_joined_parts_really_fit(bike):

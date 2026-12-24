@@ -180,19 +180,36 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
         A.mate(c.name, "axle", "frame", "rear_axle")
     _drivetrain_world(A, k, cfg)
     # ---------------------------------------------------------------- brakes
+    b = k.std.brake
     for which, mount_owner, mport in (("front", "fork", "flat_mount_front"), ("rear", "frame", "flat_mount_rear")):
         rot = A[f"{which}_rotor"]
         m = A[mount_owner].port_world(mport)
         rp = rot.port_world("rotor_plane")
         axle = A[f"{which}_hub"].port_world("axle").position
         rr = rot.ports["rotor_plane"].size / 2
+        half = fittings.FM_CALIPER_PITCH / 2
+        if which == "front":                                 # caliper on the 160 bracket, which is on the fork
+            shift = b.fm_caliper_front[1] + half - (b.fm_front[1] + b.fm_pitch_front / 2)
+            A.add(Component("caliper_front_bracket", m * fittings.front_bracket(b.fm_pitch_front, shift),
+                            Bom("", "フラットマウント 前ブラケット 160", False, "A6061-T6", standard="flat mount front 140/160",
+                                density_g_cm3=2.70), {}, (0.16, 0.16, 0.17)), "brakes")
+            for i, sg in enumerate((1, -1)):
+                bolt = m * Pos(sg * b.fm_pitch_front / 2, 0, fittings.BRACKET_END_T) * Rot(180, 0, 0) * fittings.m5(11.0, 3.0)
+                A.add(Component(f"caliper_front_bracket_bolt_{i}", bolt, _m5_bom("ブラケット固定ボルト M5x11")), "brakes")
+            m = m * Pos(shift, 0, b.fm_caliper_front[0] - b.fm_front[0])
+            seat, bolt, bom = -fittings.BRACKET_T + 3.0, fittings.m5(13.0, 2.8, 8.5), "キャリパー固定ボルト（前） M5x13 皿"
+        else:
+            seat, bolt, bom = -b.fm_stay_t, fittings.m5(b.fm_stay_t + 6.5, 4.5, 8.5, 13.0), "キャリパー固定ボルト（後） M5 固定厚25用"
         cal, pads = fittings.caliper(m, axle, rp.position.Y, rr)
+        for i, sg in enumerate((1, -1)):
+            A.add(Component(f"caliper_{which}_bolt_{i}", m * Pos(sg * half, 0, seat) * bolt, _m5_bom(bom)), "brakes")
         for i, pad in enumerate(pads):
             A.add(Component(f"caliper_{which}_pad_{i}", pad, Bom("", "ブレーキパッド", False, standard="flat mount 2-piston",
                                                                   mass_g=9.0), {}, (0.45, 0.32, 0.2)), "brakes")
         A.add(Component(f"caliper_{which}", cal, Bom("", "油圧ディスクキャリパー フラットマウント", False,
                                                     standard=f"flat mount / {int(2 * rr)} mm", mass_g=110.0),
                         {}, (0.1, 0.1, 0.11)), "brakes")
+    _hoses(A, k, cfg, bar_world)
     # ---------------------------------------------------------------- seat
     s = k.s
     xdir = Vector(s.Z, 0, -s.X)                              # perpendicular to the seat tube, forward
@@ -258,6 +275,63 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
 STEEL_ = (0.62, 0.64, 0.66)
 
 
+def _m5_bom(name):
+    return Bom("", name, False, "SCM435", standard="M5x0.8", density_g_cm3=7.85)
+
+
+def hose_paths(k, cfg, bar, fork_loc, y0):
+    """(front path in the fork's frame, rear path): from the inner ends of the bar tape (|y| = y0) to the calipers;
+    right lever = front, as in Japan. bar = bar-clamp centre, straight ahead."""
+    from . import hoses
+    V = Vector
+    r = cfg.bar.clamp_d / 2 + hoses.OD / 2 + 0.2
+    c, s = math.cos(math.radians(35)), math.sin(math.radians(35))
+    start = lambda sg: V(bar.X + r * c, sg * y0, bar.Z - r * s)
+    hb = k.head_bottom
+    T = fork_loc.inverse()
+    loc = lambda q: (T * Location(q)).position
+    p0, p1 = start(1), start(-1)
+    # Way points measured from the bar and the head tube; they keep the radius above 30 mm, 4 mm clear of the bar,
+    # and the rear hose 40 mm longer than the bar needs to turn. Small frames leave less height between
+    # bar and fork: there the loop is pushed forward or down until the bend fits.
+    def best(make, good=33.0):
+        found = (0.0, None)
+        for dx, dz in ((0, 0), (0, -10), (8, 0), (8, -10), (16, 0), (16, -12), (-6, 0), (-6, -8), (0, 10), (10, 10), (24, 0), (24, -14)):
+            path = make(dx, dz)
+            r_ = hoses.min_radius(path)
+            if r_ > found[0]:
+                found = (r_, path)
+            if r_ >= good:
+                break
+        return found[1]
+    front = best(lambda dx, dz: fork_mod.hose_path(k, cfg.fork, (
+        [loc(q) for q in (p0, V(bar.X + 14.5 + dx / 2, 15, bar.Z - 49 + dz), V(hb.X + 32 + dx, -44, hb.Z + 29 + dz))],
+        loc(p0 + V(0.3, -1, -1.47)) - loc(p0))))
+    rear = best(lambda dx, dz: frame_mod.hose_path(k, cfg.frame, start=(
+        [p1, V(bar.X + 35.5 + dx, -26.5, bar.Z - 54.5 + dz), V(hb.X + 22 + dx, -51, hb.Z + 39 + dz)], V(0.62, 1, -1.08))))
+    return front, rear
+
+
+def _hoses(A, k, cfg, bar):
+    """Brake hoses and the guide under the BB. Under the bar tape they are part of the lever's envelope."""
+    from . import hoses
+    y0 = min(abs(A["bar_tape_left"].placed().bounding_box().max.Y), abs(A["bar_tape_right"].placed().bounding_box().min.Y)) - 0.1
+    front, rear = hose_paths(k, cfg, bar, A["fork"].loc, y0)
+    A.hoses = {}
+    for nm, path, where in (("front", front, A["fork"].loc), ("rear", rear, Location())):
+        pts = [tuple((where * Location(path.position_at(i / 600))).position) for i in range(601)]
+        A.hoses[nm] = {"length_mm": round(path.length), "min_radius_mm": round(hoses.min_radius(path), 1), "centre_line": pts}
+        h = where * hoses.solid(path)
+        A.add(Component(f"hose_{nm}", h, Bom("", f"油圧ブレーキホース {'前' if nm == 'front' else '後'}", False,
+                                             standard="φ5.0", density_g_cm3=1.2), {}, (0.05, 0.05, 0.05)), "brakes")
+    p = cfg.frame
+    g = fittings.hose_guide(p.hose_y_bb - 6.0, p.hose_z_bb, p.bb_od / 2, A["hose_rear"].shape)
+    A.add(Component("hose_guide", g, Bom("", "ホースガイド（BB下）", False, "PA66", standard="M5", density_g_cm3=1.14), {},
+                    (0.08, 0.08, 0.09)), "brakes")
+    A.add(Component("hose_guide_bolt", Pos(0, p.hose_y_bb + 5.0, -p.hose_z_bb - 5.0) * fittings.m5(p.hose_z_bb + 5.0 - k.std.bb.shell_id / 2 - 0.5, 2.5),
+                    _m5_bom("ホースガイドボルト M5x15")), "brakes")
+
+
 def _to_right_hand_drive(A):
     """Mirror the assembly through the bike's mid plane (XZ).
 
@@ -289,6 +363,8 @@ def _to_right_hand_drive(A):
     for post, sides in getattr(A, "hand_points", {}).items():
         for k_, (p_, t_) in list(sides.items()):
             sides[k_] = (V_(p_.X, -p_.Y, p_.Z), V_(t_.X, -t_.Y, t_.Z))
+    for h in getattr(A, "hoses", {}).values():
+        h["centre_line"] = [(x, -y, z) for x, y, z in h["centre_line"]]
     # rider side names follow the rider: the "right" lever/pedal are now on -Y
     A.mirrored = True
 

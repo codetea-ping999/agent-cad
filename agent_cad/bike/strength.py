@@ -9,6 +9,7 @@ Loads (stage 1 forces; read from the Taiwanese adoptions TBIS 4210-6:2020, -8:20
   fork    5.3 static      1200 N at the axle, perpendicular to the steerer
           5.5 bending     +-620 N at the axle (value from a summary of the standard, not its table)
           5.6 brake       1000 N at the tyre, static; mount fatigue 600 N (summary value)
+          rear brake      0..300 N at the rear tyre (own case: the skid limit)
   crank   4.6 45 deg      1800 N on each pedal in turn, 65 mm outboard of the crank face
   post    4.5 fatigue     0..1200 N, 70 mm behind the clamp, axis 73 deg, minimum insertion; static 2000 N
 
@@ -34,6 +35,8 @@ CYCLES = 1.2e5
 AMP_1E5 = {"A6061-T6": 140.0, "A7075-T6": 200.0}       # MPa, R = -1 (verify/stem_verify.py)
 SAFETY = 1.25
 FAT_WELD = 36.0
+# the rear tyre skids at 0.26-0.28 g with the rear brake alone (scripts/ride_behavior.py, PR #26): 300 N at 110 kg all-up
+REAR_BRAKE_N = 300.0
 TOE = (3.0, 12.0)
 
 
@@ -89,6 +92,20 @@ def _fatigue(m: Model, states, R, material, welded):
     return out
 
 
+def _weld_edges(mesh, slots=()):
+    """Re-entrant edges of the joints, without those inside milled slots [(plane, length, width)]: a slot has
+    no weld, but its small end radii, meshed with few facets, look re-entrant. Slots are judged as parent metal."""
+    edge, surf = concave_edge_nodes(mesh)
+    p = mesh.p[:, edge]
+    drop = np.zeros(len(edge), bool)
+    for pl, L, w in slots:
+        o, x, y, z = (_v(v) for v in (pl.origin, pl.x_dir, pl.y_dir, pl.z_dir))
+        q = p - o[:, None]
+        a = np.maximum(np.abs(x @ q) - (L - w) / 2, 0)
+        drop |= (np.hypot(a, y @ q) < w / 2 + 0.3) & (np.abs(z @ q) < 9.0)
+    return edge[~drop], surf
+
+
 def _grip_nodes(m: Model, margin=4.0):
     from scipy.spatial import cKDTree
     ex = np.zeros(m.mesh.p.shape[1], bool)
@@ -130,10 +147,11 @@ def _v(x):
 
 
 # ---------------------------------------------------------------------------------- frame
-def frame(k, shape, material="A6061-T6", h=5.0, curvature=14, seat_ext=220.0, keep=False, seat_bore_r=None):
-    """shape: the frame in the skeleton's (build) coordinates, drive side +Y."""
+def frame(k, shape, material="A6061-T6", h=5.0, curvature=14, seat_ext=220.0, keep=False, seat_bore_r=None, slots=(), mount=None):
+    """shape: the frame in the skeleton's (build) coordinates, drive side +Y. mount: location of the rear
+    flat-mount face; adds the rear-brake case."""
     m = Model(shape, material, h, curvature)
-    m.edges = concave_edge_nodes(m.mesh)
+    m.edges = _weld_edges(m.mesh, slots)
     std = k.std
     ra, fa = _v(k.rear_axle), _v(k.front_axle)
     u, s = _v(k.u), _v(k.s)
@@ -147,6 +165,12 @@ def frame(k, shape, material="A6061-T6", h=5.0, curvature=14, seat_ext=220.0, ke
     m.grip("head", lambda x: _axis_sel(hb, u, hs.lower_bearing_od / 2 + 0.05, -1, hs.lower_bearing_h + 1)(x)
            | _axis_sel(hb, u, hs.upper_bearing_od / 2 + 0.05, L - hs.upper_bearing_h - 1.5, L + 1)(x), hb)
     m.grip("seat", _axis_sel(st, s, seat_bore_r or std.seatpost.d / 2 + 0.05, -75, 1), st)
+    fm = []
+    if mount is not None:
+        pc, pn, px = _v(mount.position), _v(mount.z_axis.direction), _v(mount.x_axis.direction)
+        m.grip("mount", lambda x: (np.abs(pn @ (x - pc[:, None])) < 0.2) & (np.abs(px @ (x - pc[:, None])) < 25)
+               & (np.abs(x[1] - pc[1]) < 8), pc)
+        fm = free("mount")
     m.excluded = _grip_nodes(m)
     ey = np.array([0, 1.0, 0])
 
@@ -157,7 +181,7 @@ def frame(k, shape, material="A6061-T6", h=5.0, curvature=14, seat_ext=220.0, ke
     # turn about the axle and to steer), chain replaced by the tie rod to the rear axle
     ball = ra - np.array([0, 0, k.wheel_r])
     mo = [{"rear": about(ball, w, "rear")} for w in np.eye(3)] + \
-         [{"head": about(fa, ey, "head")}, {"head": about(hb, u, "head")}] + free("bb") + free("seat")
+         [{"head": about(fa, ey, "head")}, {"head": about(hb, u, "head")}] + free("bb") + free("seat") + fm
     F = 1100.0
     a = math.radians(45)
     ped = lambda side: np.array([175 * math.cos(a), side * 150.0, -175 * math.sin(a)])
@@ -172,13 +196,14 @@ def frame(k, shape, material="A6061-T6", h=5.0, curvature=14, seat_ext=220.0, ke
     c = m.solve(cases, mo)
     z = np.zeros_like(c["drive"].stress())
     fat = _fatigue(m, [z, c["drive"].stress(), c["left"].stress()], 0, material, True)
-    n0 = len(mo) - 12
+    n0 = len(mo) - 12 - len(fm)
     rules.append(_rule("frame.pedalling", fat, basis="ISO 4210-6 4.3 ペダリング 1100 N 左右交互"))
     rules[-1]["bb_lateral_mm"] = round(float(abs(c["drive"].q[n0 + 2])), 3)
     fields = {"pedalling": fat["_field"]}
     # --- horizontal: rear pivot about the axle, front axle rolls fore-aft
     mo = [{"rear": (np.zeros(3), ey)}, {"head": (np.array([1.0, 0, 0]), np.zeros(3))},
-          {"head": about(fa, ey, "head")}] + free("bb") + free("seat")
+          {"head": about(fa, ey, "head")}] + free("bb") + free("seat") + fm
+    mo_h = mo
     ex = 70.0                                            # vertical force: 70 mm behind the saddle clamp
     clamp = st + s * seat_ext
     c = m.solve({"h": [("head", np.array([600.0, 0, 0]), fa)],
@@ -192,8 +217,20 @@ def frame(k, shape, material="A6061-T6", h=5.0, curvature=14, seat_ext=220.0, ke
     rules.append(_rule("frame.vertical", fat, basis="ISO 4210-6 4.5 鉛直 1200 N（サドルクランプの70 mm後方）"))
     rules[-1]["work_mm"] = round(2 * c["v"].work / 1200.0 / 2, 3)
     fields["vertical"] = fat["_field"]
+    if mount is not None:
+        # rear brake, REAR_BRAKE_N at the tyre (project case: no ISO load for the rear mount was found).
+        # Supports of the horizontal test; the wheel's torque reaches the frame as the caliper's tangential force.
+        r_eff = std.brake.rotor_rear / 2 - 8.0
+        rad = pc + pn * 15.0 - ra; rad[1] = 0
+        rad = rad / np.linalg.norm(rad)
+        Fc = np.cross(ey, rad) * REAR_BRAKE_N * k.wheel_r / r_eff        # +y turns a forward-rolling wheel; the pads are dragged with it
+        Pc = ra + rad * r_eff; Pc[1] = -(abs(pc[1]) - std.brake.fm_from_rotor)
+        s = m.solve({"b": [("mount", Fc, Pc)]}, mo_h)["b"].stress()
+        fat = _fatigue(m, [np.zeros_like(s), s], 0, material, True)
+        rules.append(_rule("frame.rear_brake", fat, basis="後ディスクブレーキ 0..300 N（タイヤ外周。後輪が滑り出す力・自主基準）"))
+        fields["rear_brake"] = fat["_field"]
     # --- stiffness figures used by frame makers: head-tube torsion with the rear axle held
-    mo = [{"head": (np.zeros(3), np.array([1.0, 0, 0]))}] + free("bb") + free("seat")
+    mo = [{"head": (np.zeros(3), np.array([1.0, 0, 0]))}] + free("bb") + free("seat") + fm
     c = m.solve({"t": [("head", np.array([0, 1000.0, 0]), hb + np.array([0, 0, 100.0]))]}, mo)
     M = c["t"].f[0]
     res = _summary(rules)
@@ -209,7 +246,7 @@ def fork(k, comp, material="A6061-T6", h=5.0, curvature=14, keep=False):
     """comp: the fork Component in its own frame (Z up the steerer)."""
     from .wheels import FRONT_HUB
     m = Model(comp.shape, material, h, curvature)
-    m.edges = concave_edge_nodes(m.mesh)
+    m.edges = _weld_edges(m.mesh, getattr(comp, "slots", ()))
     std = k.std
     d0, d1 = std.headset.steerer_lower_d, std.headset.steerer_upper_d
     ztop = std.headset.lower_stack + k.head_tube_len

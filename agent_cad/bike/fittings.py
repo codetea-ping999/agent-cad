@@ -33,9 +33,12 @@ def caliper(mount_world: Location, axle_world: Vector, rotor_y: float, rotor_r: 
     body = loft([sec(0, length, -0.5, 25, 0), sec(0, length, -0.5, 25, 26)], ruled=True)
     body = body + loft([sec(10, 24, 5, 36, 0), sec(10, 24, 5, 36, 21)], ruled=True) + \
         loft([sec(10, 24, 5, 36, 21), sec(8, 18, 3, 28, 30)], ruled=True)
-    foot = Plane(origin=p, x_dir=xd, z_dir=zd) * Pos(3, 0, 0) * Box(38, 13, 6.0, align=C3)
+    mp = Plane(origin=p, x_dir=xd, z_dir=zd)
+    foot = mp * extrude(SlotOverall(FM_CALIPER_PITCH + 12.0, 12.0), 9.0)
     slot = Plane(origin=(axle_world.X, rotor_y - 2.6, axle_world.Z), z_dir=(0, 1, 0)) * Cylinder(rotor_r + 1.5, 5.2, align=C3)
     body = body + foot - slot
+    for t in (-0.5, 0.5):                          # M5 threads, open at the foot (tap drill)
+        body = body - mp * Pos(t * FM_CALIPER_PITCH, 0, -1) * Cylinder(2.1, 10, align=C3)
     # pads: 1.45 mm friction+backing slabs each side of the rotor, 0.25 mm off it
     pads = []
     track = Cylinder(rotor_r - 0.5, 60, align=CC) - Cylinder(rotor_r - 14.0, 60, align=CC)
@@ -44,6 +47,38 @@ def caliper(mount_world: Location, axle_world: Vector, rotor_y: float, rotor_r: 
         slab = pl * Pos(0, sg * (0.9 + 0.25 + 0.725), 0) * Box(24, 1.45, 40, align=CC)
         pads.append((slab & track).solids()[0])
     return body, pads
+
+
+FM_CALIPER_PITCH = 34.0
+BRACKET_T, BRACKET_END_T = 10.0, 5.0
+
+
+def m5(shank: float, head_h=5.0, head_d=8.5, washer=0.0):
+    """M5 bolt, seat of its head at z = 0, shank up; optional loose washer (diameter) under the head."""
+    b = Cylinder(2.5, shank, align=C3) + Pos(0, 0, -head_h - (1.0 if washer else 0)) * Cylinder(head_d / 2, head_h, align=C3)
+    if washer:
+        b = b + Pos(0, 0, -1.0) * Cylinder(washer / 2, 1.0, align=C3)
+    return b.solids()[0]
+
+
+def front_bracket(pitch: float, shift: float):
+    """Flat-mount front bracket set for a 160 rotor, in the fork mount's frame (centre between the fork's
+    threads, x up the leg, z rearward): fork bolts at the thin ends, caliper bolts countersunk from the
+    fork side, `shift` = caliper centre up the leg from the fork mount's centre."""
+    b = extrude(SlotOverall(pitch + 15.0, 15.0), BRACKET_T)
+    for sg in (1, -1):
+        b = b - Pos(sg * (pitch / 2 + 2.0), 0, BRACKET_END_T) * Box(17.0, 20, 20, align=C3)
+        b = b - Pos(sg * pitch / 2, 0, -1) * Cylinder(2.75, 20, align=C3)
+        x = shift + sg * FM_CALIPER_PITCH / 2
+        b = b - Pos(x, 0, -1) * Cylinder(2.75, 20, align=C3) - Pos(x, 0, -1) * Cylinder(4.9, 4.2, align=C3)
+    return b.solids()[0]
+
+
+def hose_guide(y: float, z_bb: float, shell_r: float, hose):
+    """Clip under the BB shell that holds the rear hose off it: one M5 screw into the shell."""
+    g = Pos(0, y + 5.0, -z_bb - 5.0) * Box(13, 24, z_bb + 5.0 - shell_r + 6.0, align=C3)
+    g = g - Plane(origin=(0, 0, 0), z_dir=(0, 1, 0)) * Cylinder(shell_r, 80, align=CC) - hose
+    return max((g - Pos(0, y + 11.0, -60) * Cylinder(2.6, 60, align=C3)).solids(), key=lambda q: q.volume)
 
 
 # hood stations: (along the hood, bottom, top, width) from the band on the bar, up = away from the bar.

@@ -35,11 +35,12 @@ class HubSpec:
     rim_offset: float = 0.0     # spoke bed shifted along Z: away from the flange that sits further in
 
 
-# The spoke bed is offset 3 mm away from the flange nearest the rim plane, so both sides of the
+# Rotor's inner face 39.5 (100 mm hub) and 52.25 mm (142) from the hub centre, as on bought hubs, so a
+# bought wheel meets the brakes. The spoke bed is offset 3 mm away from the flange nearest the rim plane, so both sides of the
 # wheel carry nearer-equal tension (spoke_tension). It is one rim extrusion: the front wheel uses
 # it turned round.
-FRONT_HUB = HubSpec(100.0, 44.0, 44.0, -23.5, 32.0, -38.5, rim_offset=3.0)
-REAR_HUB = HubSpec(142.0, 46.0, 46.0, -35.5, 19.0, -57.0, (22.2, 66.5, 34.9), rim_offset=-3.0)
+FRONT_HUB = HubSpec(100.0, 44.0, 44.0, -23.5, 32.0, -40.4, rim_offset=3.0)
+REAR_HUB = HubSpec(142.0, 46.0, 46.0, -35.5, 19.0, -53.15, (22.2, 66.5, 34.9), rim_offset=-3.0)
 FLANGE_T = 3.0
 
 

@@ -39,7 +39,7 @@ def run(only=PARTS, h_frame=6.5):
         out["fork"] = S.fork(k, fork.build(k, c.fork, c.stem.stack_h))
     if "frame" in only:
         f = frame.build(k, c.frame)
-        out["frame"] = S.frame(k, f.shape, h=h_frame)
+        out["frame"] = S.frame(k, f.shape, h=h_frame, slots=f.slots, mount=f.ports["flat_mount_rear"].loc)
     return out
 
 

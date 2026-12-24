@@ -16,9 +16,10 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from build123d import (Plane, Cylinder, Cone, Circle, Spline, Vector, Location, Box, Pos, Align, extrude,
-                       make_hull, Solid, Ellipse, RectangleRounded, loft, SlotOverall)
+                       make_hull, Solid, Ellipse, RectangleRounded, loft, SlotOverall, Rot)
 from .core import Component, Bom, Port
 from .geometry import Skeleton
+from . import hoses
 
 C3 = (Align.CENTER, Align.CENTER, Align.MIN)
 
@@ -36,8 +37,8 @@ class FrameParams:
     dt_od: float = 44.5
     dt_head: tuple = (49.0, 54.0)
     dt_bb: tuple = (58.0, 43.0)
-    dt_wall: tuple = (1.8, 1.4, 3.0)    # middle set by the bottle-boss holes; BB end / middle / head end (triple-butted)
-    butt: float = 70.0            # butted end length, then 40 mm of transition
+    dt_wall: tuple = (2.7, 1.4, 3.0)    # BB end carries the hose slot; middle set by the bottle-boss holes; BB end / middle / head end (triple-butted)
+    butt: float = 85.0            # butted end length, then 40 mm of transition
     st_od: float = 31.8           # seat tube round part; bore = seat post diameter
     st_bb: tuple = (46.0, 34.0)   # seat tube flared at the BB (across Y, fore-aft)
     st_wall: float = 1.8          # below the seat-post insertion zone
@@ -49,6 +50,7 @@ class FrameParams:
     cs_mid: tuple = (17.0, 28.0)
     cs_do: tuple = (15.0, 19.0)
     cs_wall: tuple = (1.8, 1.2)   # at the BB end / rear
+    cs_wall_left: tuple = (2.9, 2.1)   # left stay: carries the hose slots
     cs_straight: float = 85.0
     cs_bb_y: float = 25.0         # chainstay axis at the BB shell (|y|)
     cs_ring_y: float = 28.0       # 72 mm behind the BB: between the tyre and the inner ring
@@ -62,6 +64,16 @@ class FrameParams:
     dropout_t: float = 7.0
     st_slot: float = 14.0         # seat-clamp slot length at the back of the seat tube
     bb_od: float = 42.0           # BB shell outside diameter
+    fm_tail: float = 26.0         # the rear brake block runs out along the stay over this length
+    hose_y_bb: float = -12.0      # rear hose under the BB shell: across (left = -y) and below its centre
+    hose_z_bb: float = 33.0
+    hose_port_deg: float = 46.0   # slant of the hose through the down-tube port and round the BB: steep = short slots
+    hose_bb_deg: float = 42.0
+    hose_out: float = 140.0       # exit this far ahead of the axle, slant to the wall, and the fitting at the
+    hose_out_deg: float = 34.0    # caliper: slopes outboard and down, shift inboard
+    hose_cal: tuple = (0.5, -0.5, 6.0)
+    hose_dt: float = 72.0         # slots this far from the BB, in the down tube and in the chainstay
+    hose_cs: float = 58.0
     bosses: bool = True           # bottle bosses, hose ports
     material: str = "A6061-T6"
     density_g_cm3: float = 2.70
@@ -147,6 +159,35 @@ def _stay(pts, secs, walls):
     return _shaped(st)
 
 
+def _cs_points(k, p, side):
+    """Points of a chainstay's centre line, BB to dropout. The stays reach the dropout width p.cs_straight
+    ahead of the axle (outside the rotor's reach)."""
+    ax, yd = k.rear_axle, k.std.rear_axle.old / 2 + p.dropout_t / 2
+    cs_dir = (Vector(0, 0, 0) - ax).normalized()
+    on = lambda d: ax * (d / k.g.chainstay)             # point on the BB-axle line, d behind the BB
+    return [_y(on(8.0), side * p.cs_bb_y), _y(on(72.0), side * p.cs_ring_y), _y(on(140.0), side * p.cs_mid_y),
+            _y(on(235.0), side * (0.45 * p.cs_mid_y + 0.55 * yd)),
+            _y(ax + cs_dir * p.cs_straight, side * (yd - 1.5)), _y(ax + cs_dir * 30, side * yd)]
+
+
+def _cs_at(k, p, ahead):
+    """(point, tangent) of the left chainstay's centre line, `ahead` mm in front of the axle."""
+    q = _cs_points(k, p, -1)
+    line = Spline(*q, tangents=[(q[1] - q[0]).normalized(), (q[-1] - q[-2]).normalized()])
+    at = k.rear_axle * (1 - ahead / k.g.chainstay)
+    r = k.rear_axle.normalized()
+    return min(((line.position_at(i / 400), line.tangent_at(i / 400)) for i in range(401)), key=lambda v: abs((v[0] - at).dot(r)))
+
+
+def _exit_point(k, p):
+    """(point, normal) on the left chainstay's inner face where the rear hose comes out: on the neutral axis
+    of the bending the caliper puts into the stay (a slot in its top face was far over the limit)."""
+    c, t = _cs_at(k, p, p.hose_out)
+    n = (Vector(0, 1, 0) - t * t.Y).normalized()
+    w = p.cs_do[0] + (p.cs_mid[0] - p.cs_do[0]) * 0.5       # its width there (mid-section of the loft)
+    return c + n * (w / 2), n, t
+
+
 def _y(v: Vector, y: float) -> Vector:
     return Vector(v.X, y, v.Z)
 
@@ -204,13 +245,9 @@ def build(k: Skeleton, p: FrameParams = FrameParams()):
     ss_dir = (ss_top - ax).normalized()
     ss_end = ax + ss_dir * 26
     for side in (1, -1):
-        on = lambda d: ax * (d / k.g.chainstay)         # point on the BB-axle line, d behind the BB
-        # stays reach the dropout width p.cs_straight ahead of the axle (outside the rotor's reach)
-        csp = [_y(on(8.0), side * p.cs_bb_y), _y(on(72.0), side * p.cs_ring_y), _y(on(140.0), side * p.cs_mid_y),
-               _y(on(235.0), side * (0.45 * p.cs_mid_y + 0.55 * yd)),
-               _y(ax + cs_dir * p.cs_straight, side * (yd - 1.5)), _y(cs_end, side * yd)]
+        csp = _cs_points(k, p, side)
         mid2 = tuple((a + b) / 2 for a, b in zip(p.cs_mid, p.cs_do))
-        t0, t1 = p.cs_wall
+        t0, t1 = p.cs_wall if side > 0 else p.cs_wall_left
         tubes[f"cs{side}"] = _stay(csp, [p.cs_bb, p.cs_bb, p.cs_mid, mid2, p.cs_do, p.cs_do],
                                    [t0, t0, (t0 + t1) / 2, t1, t1, t1])
         # seat stays stay at the dropout width past the rotor's reach, then converge on the seat tube
@@ -246,11 +283,8 @@ def build(k: Skeleton, p: FrameParams = FrameParams()):
     outer = outer + fm
     fd = _fd_tab(k, p)
     outer = outer + fd
-    if p.bosses:
-        outer = outer + _bosses(k, p, dtb, fd_)
     # --- hollow: each tube's bore, kept out of the head tube / BB shell / seat tube walls and the dropouts
     keep_big = ht_out + bb_out
-    sleeves = [_fm_plane(k, p, cs_dir) * Pos(t, 0, -25) * Cylinder(6.5, 45, align=C3) for t in (-12.5, 12.5)]
     for name, (o, i) in sorted(tubes.items(), key=lambda t: t[0] not in ("st", "dt")):
         # mitred joints: a tube butted against another does not open its wall (seat tube first,
         # then down and top tube against it, stays last)
@@ -261,9 +295,8 @@ def build(k: Skeleton, p: FrameParams = FrameParams()):
             keep = keep + tubes["dt"][0]
         for d in drops:
             keep = keep + d
-        if name.startswith("cs"):                          # solid sleeves round the caliper bolts
-            for c in sleeves:
-                keep = keep + c
+        if name.startswith("cs"):                          # the caliper's block stays solid
+            keep = keep + fm
         outer = outer - (i - keep)
     st_bore = _tube(s * z_ream, st_top, k.std.seatpost.d + 0.1, 0, 2)
     outer = outer - st_bore
@@ -288,6 +321,7 @@ def build(k: Skeleton, p: FrameParams = FrameParams()):
                                          "A6061 引抜管 TIG溶接 + T6 熱処理", "BSA68 / IS42-IS52 / 12x142 / FM140",
                                          density_g_cm3=p.density_g_cm3), color=(0.16, 0.36, 0.55))
     comp.ports = frame_ports(k, p)
+    comp.slots = [(pl, L_, hoses.SLOT_W) for pl, L_, _ in _hose_slots(k, p, dtb, fd_)] if p.bosses else []
     return comp
 
 
@@ -322,15 +356,7 @@ def _boss_spots(k, p, dtb, fd_):
     return out
 
 
-def _bosses(k, p, dtb, fd_):
-    # pad round the hose entry: doubles the wall where the slot cuts the torsion-loaded tube
-    d = k.dt_head.normalized()
-    q, half = _port(k, p, dtb, fd_)
-    pad = Plane(origin=q, x_dir=d, z_dir=(0, -1, 0)) * Pos(0, 0, half - 1.6) * extrude(SlotOverall(38, 22), 3.6)
-    return pad
-
-
-def _port(k, p, dtb, fd_, before_head=62.0):
+def _port(k, p, dtb, fd_, before_head=54.0):
     """Hose entry on the left side of the down tube: point on the tube axis, half width there."""
     L = k.dt_head.length
     a = L - before_head
@@ -339,40 +365,119 @@ def _port(k, p, dtb, fd_, before_head=62.0):
 
 def _holes(k, p, dtb, fd_):
     """Holes for the M5 rivet nuts of two bottle cages (6.9 mm, not welded), the hose entry on the left side of the down tube (on the
-    neutral axis of its in-plane bending), the hose passages through the BB shell and the
-    rear exit under the left chainstay ahead of the caliper."""
+    neutral axis of its in-plane bending) and its slots round the BB shell and out of the left chainstay."""
     out = [Plane(origin=q + n * (r - 6), z_dir=n) * Cylinder(3.45, 12, align=C3)
            for q, n, r in _boss_spots(k, p, dtb, fd_)]
-    d = k.dt_head.normalized()
-    q, _ = _port(k, p, dtb, fd_)
-    out.append(Plane(origin=q, x_dir=d, z_dir=(0, -1, 0)) * Pos(0, 0, 8) * extrude(SlotOverall(18, 7.5), 40))
-    out.append(Plane(origin=d * 14.0 + Vector(0, -20.0, 0), z_dir=d) * Cylinder(3.5, 12, align=C3))
-    ax = k.rear_axle
-    r = ax.normalized()
-    out.append(Plane(origin=r * 14.0 + Vector(0, -p.cs_bb_y, 0), z_dir=r) * Cylinder(3.5, 12, align=C3))
-    c = ax + (Vector(0, 0, 0) - ax).normalized() * 108.0
-    out.append(Plane(origin=Vector(c.X, -(k.std.rear_axle.old / 2 - 1), c.Z), z_dir=(0, 0, 1)) * Cylinder(3.0, 14, align=C3))
+    # hose: out of the down tube's underside, under the BB shell, into the left chainstay and out of its inner side
+    out += [q for _, _, q in _hose_slots(k, p, dtb, fd_)]
+    out.append(Plane(origin=(0, p.hose_y_bb + 5.0, 0), z_dir=(0, 0, -1)) * Pos(0, 0, k.std.bb.shell_id / 2 - 1) * Cylinder(2.1, 12, align=C3))
     return out
 
 
-def _fm_plane(k: Skeleton, p: FrameParams, cs_dir: Vector):
-    c = k.rear_axle + cs_dir * 52
-    up = Vector(-cs_dir.Z, 0, cs_dir.X)               # normal to the stay, upward
-    pad_y = -(k.std.rear_axle.old / 2 + p.dropout_t / 2 - 4)
-    return Plane(origin=Vector(c.X, pad_y, c.Z) + up * 2, x_dir=cs_dir, z_dir=up)
+def bolt_line_y(k: Skeleton):
+    from .wheels import REAR_HUB
+    b = k.std.brake
+    return abs(REAR_HUB.rotor_z) - b.rotor_t / 2 + b.fm_from_rotor
+
+
+def _fm_plane(k: Skeleton, cs_dir: Vector):
+    """Rear flat-mount face: origin level with the axle on the bolt line, x along the stay toward the BB, z up."""
+    up = Vector(-cs_dir.Z, 0, cs_dir.X)
+    return Plane(origin=k.rear_axle + up * k.std.brake.fm_rear[0] + Vector(0, -bolt_line_y(k), 0), x_dir=cs_dir, z_dir=up)
 
 
 def _flat_mount_rear(k: Skeleton, p: FrameParams, cs_dir: Vector):
-    """Flat-mount pad: a block on top of the non-drive chainstay whose top face takes
-    the caliper (two M5 bolts from below through sleeves in the stay, 25 mm apart)."""
-    return _fm_plane(k, p, cs_dir) * Box(40, 16, 12, align=(Align.CENTER, Align.CENTER, Align.MIN))
+    """Flat-mount block on the inner side of the left chainstay: its top face takes the caliper, two M5
+    bolts come from below, 34 mm apart. Bosses of 14 mm, a slimmer bar between them, and a tail
+    that runs out along the stay."""
+    b = k.std.brake
+    x0, x1 = b.fm_rear[1], b.fm_rear[1] + b.fm_pitch_rear
+    r = b.fm_boss_d / 2
+    prof = make_hull([e for x, y, q in ((x0, 0, r), (x1, 0, r), (x0, -5.0, r), (x1 + p.fm_tail, -7.0, 2.0))
+                      for e in (Pos(x, y) * Circle(q)).edges()])
+    # local y of the plane is z x x: check its sense so that the tail leans toward the stay (away from the wheel)
+    pl = _fm_plane(k, cs_dir)
+    if pl.y_dir.Y > 0:
+        pass
+    else:
+        prof = Rot(180, 0, 0) * prof
+    return extrude(pl * Pos(0, 0, -b.fm_stay_t) * prof, b.fm_stay_t, dir=pl.z_dir)
 
 
 def _flat_mount_cuts(k: Skeleton, p: FrameParams, cs_dir: Vector):
-    """Bolt holes through pad and stay, and the spot face that clears the caliper's foot of the dropout."""
-    pl = _fm_plane(k, p, cs_dir)
-    out = [pl * Pos(t, 0, -25) * Cylinder(2.75, 45, align=C3) for t in (-12.5, 12.5)]
-    return out + [pl * Pos(3.0, 0, 12.0) * extrude(RectangleRounded(41, 17, 4), 9.0)]
+    """Bolt slots (7.2 x 8.7: the caliper is set sideways to the rotor), spot faces under the bolt heads,
+    and room above the face for the caliper's foot."""
+    b = k.std.brake
+    pl = _fm_plane(k, cs_dir)
+    x0, x1 = b.fm_rear[1], b.fm_rear[1] + b.fm_pitch_rear
+    w, l = b.fm_slot
+    out = [pl * Pos(x, 0, -45) * extrude(Rot(0, 0, 90) * SlotOverall(l, w), 60) for x in (x0, x1)]
+    out += [pl * Pos(x, 0, -b.fm_stay_t - 12) * Cylinder(7.2, 12, align=C3) for x in (x0, x1)]
+    return out + [pl * Pos((x0 + x1) / 2, 0, 0) * extrude(RectangleRounded(50, 15, 4), 9.0)]
+
+
+def hose_path(k: Skeleton, p: FrameParams, dtb=None, fd_=None, start=None):
+    """Rear hose in build coordinates, from the down-tube port (or `start`: points, direction) to the caliper."""
+    fd_ = fd_ or p.dt_od / 44.5
+    dtb = dtb or (min(p.dt_bb[0] * fd_, k.std.bb.shell_w - 5.0), p.dt_bb[1] * fd_)
+    from .wheels import REAR_HUB
+    d = k.dt_head.normalized()
+    nd = Vector(d.Z, 0, -d.X)                              # underside of the down tube
+    q, half = _port(k, p, dtb, fd_)
+    r = k.rear_axle.normalized()                           # along the chainstays, backward
+    dn = Vector(r.Z, 0, -r.X)                              # normal to the stays
+    dn = dn if dn.Z < 0 else dn * -1
+    cs_dir = r * -1
+    pl = _fm_plane(k, cs_dir)
+    b = k.std.brake
+    y = bolt_line_y(k) - abs(REAR_HUB.rotor_z) - hoses.CAL_Y + p.hose_cal[2]
+    sy = 1 if pl.y_dir.Y > 0 else -1
+    end = pl.from_local_coords((b.fm_rear[1] + b.fm_pitch_rear / 2 + hoses.CAL_X, sy * y, hoses.CAL_Z))
+    Y = lambda v: Vector(0, v, 0)
+    m = (nd + dn).normalized()                             # past the BB shell
+    on = lambda s, y_, o: r * s + Y(y_) + dn * o           # s behind the BB, o below the stay's axis
+    L = k.g.chainstay
+    ca, sa = math.cos(math.radians(p.hose_port_deg)), math.sin(math.radians(p.hose_port_deg))
+    cb, sb = math.cos(math.radians(p.hose_bb_deg)), math.sin(math.radians(p.hose_bb_deg))
+    ce, ne, te = _exit_point(k, p)                         # out of the chainstay's inner face
+    a4 = math.radians(p.hose_out_deg)
+    t4 = te * math.cos(a4) + ne * math.sin(a4)
+    i1 = q + Y(-half)
+    t1 = d * -ca + Y(sa)               # through the port, slanting inward
+    h2 = _dt_half(k, p, dtb, fd_, p.hose_dt)
+    i2, t2 = d * p.hose_dt + nd * h2 + Y(p.hose_y_bb), d * -cb + nd * sb             # out of the underside
+    i3, t3 = on(p.hose_cs, -27.5, p.cs_bb[1] / 2), r * cb + dn * -sb                 # into the chainstay
+    pts = [i1 - t1 * 26.0, i1 - t1 * 9.0, i1 + t1 * 7.0,
+           d * (0.62 * k.dt_head.length) + Y(-7.0), d * (p.hose_dt + 75.0) + Y(p.hose_y_bb),
+           i2 - t2 * 7.0, i2 + t2 * 5.0, m * p.hose_z_bb + Y(p.hose_y_bb - 7.0), i3 - t3 * 5.0, i3 + t3 * 6.0,
+           _cs_at(k, p, L - 135.0)[0], _cs_at(k, p, p.hose_out + 58.0)[0], ce - t4 * 8.0, ce, end]
+    t0 = t1
+    te_ = r + Y(-p.hose_cal[0]) + pl.z_dir * -p.hose_cal[1]
+    if start is not None:
+        pts, t0 = [*start[0], *pts[1:]], start[1]
+    return hoses.spline(pts, t0, te_)
+
+
+def _hose_slots(k, p, dtb, fd_):
+    """(plane, length, solid) of the slots in the down tube's left side and underside, the chainstay's underside and inner side."""
+    path = hose_path(k, p, dtb, fd_)
+    d = k.dt_head.normalized()
+    nd = Vector(d.Z, 0, -d.X)
+    r = k.rear_axle.normalized()
+    dn = Vector(r.Z, 0, -r.X)
+    dn = dn if dn.Z < 0 else dn * -1
+    L, a, h = k.dt_head.length, p.hose_dt, _dt_half(k, p, dtb, fd_, p.hose_dt)
+    q, half = _port(k, p, dtb, fd_)
+    side = Vector(0, -1, 0)
+    return [hoses.slot(path, q + side * half, side, p.dt_wall[2], 24.0),
+            hoses.slot(path, d * a + nd * h + Vector(0, p.hose_y_bb, 0), nd, p.dt_wall[0]),
+            hoses.slot(path, r * p.hose_cs + dn * (p.cs_bb[1] / 2) + Vector(0, -27.5, 0), dn, p.cs_wall_left[0]),
+            hoses.slot(path, *_exit_point(k, p)[:2], p.cs_wall_left[1])]
+
+
+def _dt_half(k, p, dtb, fd_, a):
+    """Half depth of the down tube, a mm from the BB."""
+    return (dtb[1] + (p.dt_head[1] * fd_ - dtb[1]) * a / k.dt_head.length) / 2
 
 
 def _fd_tab(k: Skeleton, p: FrameParams):
@@ -401,13 +506,10 @@ def frame_ports(k: Skeleton, p: FrameParams):
         "seat_top": Port(Location(Plane(origin=k.seat_top, x_dir=Vector(k.s.Z, 0, -k.s.X), z_dir=k.s)),
                          "seatpost", sp.d),
     }
-    # rear flat mount: centre of the pad's top face, X along the stay toward the BB, Z up
     cs_dir = (Vector(0, 0, 0) - ax).normalized()
-    up = Vector(-cs_dir.Z, 0, cs_dir.X)
-    c = ax + cs_dir * 52 + up * 14
-    pad_y = -(k.std.rear_axle.old / 2 + p.dropout_t / 2 - 4)
-    ports["flat_mount_rear"] = Port(Location(Plane(origin=Vector(c.X, pad_y, c.Z), x_dir=cs_dir, z_dir=up)),
-                                    "flat_mount", 25.0)
+    b = k.std.brake
+    ports["flat_mount_rear"] = Port(Location(_fm_plane(k, cs_dir) * Pos(b.fm_rear[1] + b.fm_pitch_rear / 2, 0, 0)),
+                                    "flat_mount_stay", b.fm_pitch_rear)
     # FD braze-on: tab outer face
     big = k.std.drive.rings[0]
     r_ring = k.std.drive.chain_pitch / (2 * math.sin(math.pi / big))
