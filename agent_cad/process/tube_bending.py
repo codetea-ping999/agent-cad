@@ -26,7 +26,7 @@ import math
 from dataclasses import dataclass, asdict
 import numpy as np
 from build123d import (Box, Cylinder, Sphere, Torus, Pos, Rot, Location, Plane, Align, Axis, Vector, Compound,
-                       Polyline, make_face, revolve, Part, Line, ThreePointArc, Wire)
+                       Polyline, make_face, revolve, extrude, Part, Line, ThreePointArc, Wire)
 from ..parts import handlebar as hb
 from ..materials import MATERIALS
 
@@ -52,7 +52,7 @@ class TubeProcessParams:
                                    # pressure and clamp dies the outer half
     die_rim: float = 15.0          # bend die above and below the groove (axial)
     pd_gap: float = 1.0            # pressure die face to the bend die (behind the tube centre plane)
-    die_hub_d: float = 50.0        # bend die bore on the machine spindle
+    die_hub_d: float = 40.0        # bend die bore on the machine spindle (groove wall >= 8 mm at R40)
     tool_wall: float = 14.0        # clamp / pressure / wiper die beyond the groove
     mandrel_clr: float = 0.15      # radial, mandrel to bore
     ball_pitch_d: float = 0.8      # ball pitch / ball diameter
@@ -61,6 +61,7 @@ class TubeProcessParams:
     swage_block: tuple = (90.0, 30.0, 70.0)   # die half outside: across, height, (length from profile)
     table_gap: float = 5.0         # machine table below the bend die
     carriage_half: float = 100.0   # carriage / collet envelope around the tube axis
+    pd_len: float = 0.0            # pressure die length; 0 -> arc + pd_extra_D of each bend
     swage_mandrel_len: float = 0.0 # swaging mandrel from its nose to the holder end; 0 -> to L0 + 40
                                    # of this bar (a size family uses the longest, so one mandrel serves all)
 
@@ -257,7 +258,7 @@ def die_radius(p, tp, R):
 
 
 def pressure_die_len(p, tp, arc):
-    return arc.length + tp.pd_extra_D * p.grip_d
+    return tp.pd_len or arc.length + tp.pd_extra_D * p.grip_d
 
 
 def _clamp_len(p, tp, R=None):
@@ -346,13 +347,14 @@ def bending_plan(p, tp=TubeProcessParams()):
         grip = straight_grip(arc, leading)
         contoured = grip < Lc - 1e-6
         # grip available when the clamp pair follows the leading part in its split plane
-        _, follow = clamp_path(p, tp, arc, leading, Lc)
+        split, _ = clamp_split(p, tp, arc, leading, _clamp_len(p, tp, arc.R))
+        follow = Lc if split else clamp_path(p, tp, arc, leading, Lc)[1]
         trail = sum(g.length for g in trailing)
         sweeps = {u: sweep_clearance(p, tp, side, name, up=u) for u in (1, -1)}
         ok = {u: all(v is None or v >= 0 for k, v in s.items() if k != "die_relief") for u, s in sweeps.items()}
         hand = 1 if ok[1] else -1 if ok[-1] else 0
         out.append(dict(side="R" if side > 0 else "L", bend=name, R=arc.R, angle=arc.angle_deg,
-                        clamp_needed=round(Lc, 2), clamp_len=round(_clamp_len(p, tp, arc.R), 2),
+                        clamp_needed=round(Lc, 2), clamp_len=round(_clamp_len(p, tp, arc.R), 2), clamp_split=split,
                         straight_grip=round(grip, 2), contoured_clamp=bool(contoured),
                         contoured_grip=round(min(follow, Lc), 2),
                         trailing_straight=round(trail, 2), pressure_die=round(pressure_die_len(p, tp, arc), 2),
@@ -391,13 +393,7 @@ def in_process_shape(p, tp, side, name):
     """The tube at the end of bend (side, name), hollow, in bar coordinates."""
     leading, arc, trailing, halves = in_process(p, tp, side, name)
     sol = hb.solve(p)
-    part = hb.tops_solid(p, sol.L0)
-    for s_ in (1, -1):
-        for g in halves[s_]:
-            if g.name == "L0":
-                continue
-            part = part + hb._seg_solid(g, p.grip_d / 2, p.grip_d / 2 - p.wall_grip)
-    return part
+    return hb.join_halves(p, sol.L0, {s_: [g for g in halves[s_] if g.name != "L0"] for s_ in (1, -1)})
 
 
 def _machine(shape, seg):
@@ -405,6 +401,18 @@ def _machine(shape, seg):
 
 
 DIE_RELIEF_CLR = 1.0            # relief in the bend die around a leading part that comes inside its rim
+
+
+MAX_DIE_RELIEF = 3.0            # deeper than this, the quadrant ahead of the tangent point is cut away
+SPINDLE_CLR = 0.5               # clamp insert to the spindle (radial)
+SECTOR_HUB_WALL = 8.0           # hub left round the spindle bore there
+
+
+def is_sector_die(p, tp, R):
+    """A bend right behind another one (short straight between them): the leading part curls
+    round inside the die's rim, so the die is a sector with the clamp insert on its open side."""
+    return any(arc.R == R and sweep_clearance(p, tp, 1, name, steps=2)["die_relief"] > MAX_DIE_RELIEF
+               for name in ("B1", "B2", "B3") for arc in [in_process(p, tp, 1, name)[1]])
 
 
 def bend_die(p, tp, R):
@@ -418,7 +426,14 @@ def bend_die(p, tp, R):
     rd = die_radius(p, tp, R)
     Lp = _clamp_len(p, tp, R)
     pocket = Pos(Lp / 2, -R, 0) * Box(Lp, 2 * (D / 2 + tp.tool_wall), Hd + 2)
-    die = Cylinder(rd, Hd) - Torus(R, D / 2 + c) - Cylinder(tp.die_hub_d / 2, Hd + 2) - pocket
+    die = Cylinder(rd, Hd) - Torus(R, D / 2 + c) - Cylinder(tp.die_hub_d / 2, Hd + 2)
+    if is_sector_die(p, tp, R):
+        # open from the tangent point round to past the tops, which rise beside the hub
+        y1 = max(_start_frame_top(p, tp, R) + D / 2 + 5.0, 0.0)
+        hub = Cylinder(tp.die_hub_d / 2 + SECTOR_HUB_WALL, Hd + 4)
+        die = die - (Pos(rd, (y1 - 2 * rd) / 2, 0) * Box(2 * rd, y1 + 2 * rd, Hd + 2) - hub)
+        return max(die.clean().solids(), key=lambda s_: s_.volume)
+    die = die - pocket
     for side, name in bend_order(p):
         if side < 0:
             continue                                     # the left half mirrors the right (other hand)
@@ -428,6 +443,22 @@ def bend_die(p, tp, R):
         t = _machine(tube_solid(p, _leading_solid_segs(leading), p.grip_d / 2 + DIE_RELIEF_CLR, 0.0), arc)
         die = die - Rot(0, 0, -arc.angle_deg) * t
     return die.clean()
+
+
+def _start_frame_top(p, tp, R):
+    """Highest Y of the leading part near the die, in the die's start frame (tangent point at
+    (0, -R, 0)), over the bends of radius R."""
+    top = -1e9
+    for name in ("B1", "B2", "B3"):
+        leading, arc, _, _ = in_process(p, tp, 1, name)
+        if arc.R != R:
+            continue
+        q = to_machine(arc, centreline_points(leading))
+        a = math.radians(-arc.angle_deg)
+        x, y = math.cos(a) * q[:, 0] - math.sin(a) * q[:, 1], math.sin(a) * q[:, 0] + math.cos(a) * q[:, 1]
+        near = np.abs(q[:, 2]) < die_height(p, tp)
+        top = max(top, float(y[near].max()))
+    return top
 
 
 def _outer_tube(p, tp, segs, extra=0.0):
@@ -453,7 +484,34 @@ def clamp_path(p, tp, arc, leading, L):
     off = np.abs((q - P) @ rad)
     out = off > 0.5
     in_plane = float(sl[np.argmax(out)]) if out.any() else float(sl[-1])
-    return q[sl <= L + 1e-9], in_plane
+    end = np.array([np.interp(L, sl, q[:, i]) for i in range(3)])        # exactly L, whatever the sampling
+    return np.vstack([q[sl < L - 1e-6], end]), in_plane
+
+
+MAX_SPLIT_TILT = 8.0            # deg: tilt of a flat clamp split the pair still opens over
+MAX_SPLIT_TURN = 75.0           # deg: turn of the leading part a curved split still opens over
+
+
+def clamp_split(p, tp, arc, leading, L):
+    """How the clamp pair parts so that its split holds the leading centreline over L:
+      ("flat", 0)      the plane through the tube axis normal to the die radius;
+      ("tilted", deg)  that plane turned about the tangent (the leading arc leaves the bending
+                       plane at not quite 90 deg: flared or toed-in bars);
+      ("curved", pts)  the leading part curves in the bending plane (a bend right behind another
+                       one): split along it, pts = (along, radial) centreline points;
+      (None, 0)        none of these."""
+    q, _ = clamp_path(p, tp, arc, leading, L)
+    P, u, rad = _arc_start_frame(arc)
+    a, h, z = (q - P) @ u, (q - P) @ rad, q[:, 2]
+    if np.abs(h).max() <= 0.5:
+        return "flat", 0.0
+    if np.abs(z).max() <= 0.5:
+        turn = np.degrees(np.arctan2(np.abs(np.diff(h)), np.diff(a))).max()
+        return ("curved", np.c_[a, h]) if turn <= MAX_SPLIT_TURN else (None, 0.0)
+    t = float(h @ z / (z @ z))
+    if np.abs(h - t * z).max() <= 0.5 and abs(math.degrees(math.atan(t))) <= MAX_SPLIT_TILT:
+        return "tilted", math.degrees(math.atan(t))
+    return None, 0.0
 
 
 def clamp_pair(p, tp, side, name):
@@ -473,9 +531,47 @@ def clamp_pair(p, tp, side, name):
     ang = math.degrees(math.atan2(u[1], u[0]))
     zc, H = (z0 + z1) / 2, z1 - z0
     tube = _machine(_outer_tube(p, tp, _leading_solid_segs(leading)), arc)
+    split, how = clamp_split(p, tp, arc, leading, Lc)
+    if split in ("tilted", "curved"):
+        clamp, insert = _split_blocks(split, how, P, u, rad, L, half, z0, z1)
+        hub = tp.die_hub_d / 2 + (SECTOR_HUB_WALL if is_sector_die(p, tp, arc.R) else SPINDLE_CLR)
+        insert = insert - Cylinder(hub, 4 * H)
+        pick = lambda s_: max((s_ - tube).clean().solids(), key=lambda q_: q_.volume)
+        return pick(clamp), pick(insert), dict(P=P, u=u, rad=rad, Lc=Lc, L=L, z=(z0, z1), split=split)
     clamp = Pos(*(P + u * L / 2 + rad * half / 2 + np.array([0, 0, zc]))) * Rot(0, 0, ang) * Box(L, half, H)
     insert = Pos(*(P + u * L / 2 - rad * half / 2 + np.array([0, 0, zc]))) * Rot(0, 0, ang) * Box(L, half, H)
+    insert = insert - Cylinder(tp.die_hub_d / 2 + SPINDLE_CLR, 4 * H)      # clear of the spindle in the die bore
     return (clamp - tube).clean(), (insert - tube).clean(), dict(P=P, u=u, rad=rad, Lc=Lc, L=L, z=(z0, z1))
+
+
+def _split_blocks(split, how, P, u, rad, L, half, z0, z1):
+    """Clamp and insert blocks before the tube is cut: the block round the leading part over the
+    clamp length, parted on the tilted plane or along the centreline (clamp_split)."""
+    frame = Plane(origin=tuple(P), x_dir=tuple(u), z_dir=tuple(np.cross(u, rad)))     # x along, y radial
+    up = 1.0 if frame.z_dir.Z > 0 else -1.0
+    lo, hi = sorted((up * z0, up * z1))
+    if split == "tilted":
+        # profile across the tangent: (radial, z), extruded along it
+        t = math.tan(math.radians(how)) * up
+        def block(sg):
+            prof = [(t * lo, lo), (t * hi, hi), (sg * half, hi), (sg * half, lo)]
+            f = make_face(Polyline(*[(0, y, z) for y, z in prof], close=True))
+            return frame * extrude(f, L, dir=Vector(1, 0, 0))
+    else:
+        # the centreline there is a short straight and one arc: two smooth, machinable faces
+        c = np.asarray(how, float)
+        on = c[np.abs(c[:, 1]) > 1e-3]
+        a0 = float(max(a for a, h in c if abs(h) <= 1e-3)) if np.any(np.abs(c[:, 1]) <= 1e-3) else 0.0
+        end = (float(on[-1][0]), float(on[-1][1]))
+        mid = on[int(np.argmin(np.abs(np.hypot(on[:, 0] - a0, on[:, 1]) - np.hypot(end[0] - a0, end[1]) / 2)))]
+        rmin = min(0.0, end[1])
+        def block(sg):
+            edge = half if sg > 0 else rmin - half
+            pts = [(a0, 0.0), (0.0, 0.0), (0.0, edge), (L, edge), (L, end[1]), end]
+            lines = [Line((*a, lo), (*b, lo)) for a, b in zip(pts, pts[1:]) if math.dist(a, b) > 1e-6]
+            arc = ThreePointArc((*end, lo), (float(mid[0]), float(mid[1]), lo), (a0, 0.0, lo))
+            return frame * extrude(make_face(Wire([*lines, arc])), hi - lo, dir=Vector(0, 0, 1))
+    return block(1), block(-1)
 
 
 def _leading_solid_segs(leading, n=3):
@@ -570,7 +666,8 @@ def tool_set(p, tp=TubeProcessParams(), setup=(1, "B2")):
     side, name = setup
     leading, arc, trailing, _ = in_process(p, tp, side, name)
     plan = {(1 if b["side"] == "R" else -1, b["bend"]): b for b in bending_plan(p, tp)}
-    mr = plan[setup]["mandrel"]
+    # one mandrel for every bend: the one with the most balls that any of them needs
+    mr = max((b["mandrel"] for b in plan.values()), key=lambda m: m["balls"])
     die = Rot(0, 0, arc.angle_deg) * bend_die(p, tp, arc.R)      # turned through the bend
     clamp, insert, cinfo = clamp_pair(p, tp, side, name)
     s_clamp, s_insert, _ = clamp_pair(p, tp, 1, "B1")
@@ -624,14 +721,19 @@ def tool_parts(p, tp=TubeProcessParams(), tools=None, setup=(1, "B2")):
     R, D, Hd, w = arc.R, p.grip_d, die_height(p, tp), tp.tool_wall
     rd = die_radius(p, tp, R)
     out = {}
-    out["bend_die"] = dict(shape=_to_drawing(bend_die(p, tp, R)), block=(2 * rd, 2 * rd, Hd), material=TOOL_STEEL,
+    whole = lambda shape: tuple(getattr(shape.bounding_box().size, k) for k in "XYZ")
+    die = _to_drawing(bend_die(p, tp, R))
+    out["bend_die"] = dict(shape=die, block=whole(die) if is_sector_die(p, tp, R) else (2 * rd, 2 * rd, Hd), material=TOOL_STEEL,
                            holes=[("主軸穴", tp.die_hub_d, "Z", 1)], density=STEEL_DENSITY)
     for key, src in (("clamp", "clamp"), ("insert", "insert"), ("clamp_straight", "clamp_straight"),
                      ("insert_straight", "insert_straight")):
         info = tools["clamp_info"] if key in ("clamp", "insert") else clamp_pair(p, tp, 1, "B1")[2]
         ang = math.degrees(math.atan2(info["u"][1], info["u"][0]))
         z0, z1 = info["z"]
-        out[key] = dict(shape=_to_drawing(tools[src], -ang), block=(info["L"], D / 2 + w, z1 - z0), material=TOOL_STEEL,
+        shape = _to_drawing(tools[src], -ang)
+        # parted along the leading tube, or cut back round the spindle: the block is what is left
+        block = whole(shape) if info.get("split") or key.startswith("insert") else (info["L"], D / 2 + w, z1 - z0)
+        out[key] = dict(shape=shape, block=block, material=TOOL_STEEL,
                         holes=[], density=STEEL_DENSITY)
     L = pressure_die_len(p, tp, arc)
     out["pressure_die"] = dict(shape=_to_drawing(tools["pressure_die"]), block=(L, D / 2 + w - tp.pd_gap, Hd),
@@ -639,7 +741,7 @@ def tool_parts(p, tp=TubeProcessParams(), tools=None, setup=(1, "B2")):
     wb = tools["wiper"].bounding_box()
     out["wiper"] = dict(shape=_to_drawing(tools["wiper"]), block=(wb.size.X, wb.size.Y, Hd), material=WIPER_MAT,
                         holes=[], density=7.6)
-    mr = tools["plan"][setup]["mandrel"]
+    mr = max((b["mandrel"] for b in tools["plan"].values()), key=lambda m: m["balls"])
     mp = mandrel_part(p, tp, mr["balls"])
     mb = mp.bounding_box()
     out["mandrel"] = dict(shape=_to_drawing(mp), block=(mb.size.X, mb.size.Y, mb.size.Z), material=MANDREL_MAT,

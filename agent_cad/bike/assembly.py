@@ -5,7 +5,7 @@
     write(bike, "out/bike")             # STEP AP242 assembly, BOM (CSV/JSON), renders
 
 The stem is the released part (AC-1001/1002, case stem90_6061). The drop bar is AC-1303: the
-AC-1302 family with a round drop (rider.road_bar), built by agent_cad.parts.handlebar.
+AC-1303 ergonomic family (rider.road_bar), built by agent_cad.parts.handlebar.
 """
 from __future__ import annotations
 import math
@@ -13,7 +13,7 @@ from dataclasses import dataclass, field, replace
 from build123d import Location, Vector, Rot, Pos, Plane
 from .core import Assembly, Component, Bom, Port, compatible, MateError
 from .geometry import FrameGeometry, solve
-from .rider import HOOD_GRIP_UP, road_bar
+from .rider import HOOD_GRIP_UP, LEVER_S, road_bar
 from .standards import ROAD_DISC
 from . import frame as frame_mod, fork as fork_mod, headset, wheels, drivetrain as dt, fittings
 from ..parts import stem as stem_mod, handlebar as hb_mod
@@ -27,7 +27,7 @@ class BikeConfig:
     frame: frame_mod.FrameParams = field(default_factory=frame_mod.FrameParams)
     fork: fork_mod.ForkParams = field(default_factory=fork_mod.ForkParams)
     stem: StemParams = field(default_factory=StemParams)            # = released case stem90_6061 (AC-1001)
-    bar: HandlebarParams = field(default_factory=road_bar)      # AC-1303: round compact drop on the AC-1302 tops
+    bar: HandlebarParams = field(default_factory=road_bar)      # AC-1303: ergonomic bar
     drive: dt.DriveState = field(default_factory=dt.DriveState)
     steer_deg: float = 0.0
     bar_roll_deg: float = 0.0          # bar rotated about its axis (+ = drops' ends up)
@@ -114,7 +114,7 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
     steer_world = _steer_about_axis(k, cfg.steer_deg)
     bar_unsteered = (steer_world.inverse() * Location(bar_world)).position
     bar_loc = steer_world * Location(bar_unsteered) * Rot(0, -cfg.bar_roll_deg, 0)
-    hbc = A.add(Component("handlebar", bar, Bom("AC-1303", "ドロップハンドル（丸型コンパクト）", True, bp.material,
+    hbc = A.add(Component("handlebar", bar, Bom("AC-1303", "ドロップハンドル（エルゴノミック）", True, bp.material,
                                                  "スエージ＋回転引き曲げ＋T6", "31.8 / 23.8",
                                                  density_g_cm3=hb_mod.density(bp)),
                           {"clamp": bar_port}, (0.12, 0.12, 0.13)), "cockpit")
@@ -124,7 +124,7 @@ def build_bike(cfg: BikeConfig = BikeConfig()) -> Assembly:
         segs = hb_mod.path(bp, side)
         b2 = [s for s in segs if s.name == "B2"][0]
         l2 = [s for s in segs if s.name == "L2"][0]
-        p_, t_ = b2.point(8.0)
+        p_, t_ = b2.point(LEVER_S)
         pw = bar_loc * Location(Vector(*p_))
         tw = bar_loc * Location(Vector(*p_) + Vector(*t_))
         tang = tw.position - pw.position

@@ -72,8 +72,7 @@ def mould_case(case):
 
 @lru_cache(None)
 def handlebar_case(case):
-    p, tp, bar, rep, tools, prep = make_handlebar.case(case)
-    return p, tp, bar, rep, tools, prep, tb.tool_parts(p, tp, tools, make_handlebar.SETUP)
+    return make_handlebar.case(case)
 
 
 @lru_cache(None)
@@ -288,7 +287,7 @@ def g_mould_assembly(it, ctx):
 
 
 def g_handlebar(it, ctx):
-    p, tp, bar, rep, tools, prep, parts = handlebar_case(it["case"])
+    p, tp, bar, rep, sets, prep, parts = handlebar_case(it["case"])
     sh = handlebar_drawing.part_sheet(p, bar, it["number"])
     ps = PartSpec(f"{it['number']}_HANDLEBAR", bar, make_handlebar.BAR_RGB, p.material, hb.density(p), pmi=pmi.from_sheet(sh))
     return dict(sheet=sh, parts=[ps], assembly=None, shape=bar, design=_design(rep), kind="製品")
@@ -301,11 +300,18 @@ FAMILY_TOOL_SOURCE = {"bend_die": "bend_die", "clamp": "bend_clamp_b2", "insert"
                       "swage_die": "swage_die", "swage_mandrel": "swage_mandrel"}
 
 
+# the ergonomic bar's own tools; the others are the AC-1301 family's
+ERGO_TOOL_SOURCE = {**FAMILY_TOOL_SOURCE, "clamp": "ergo_clamp_b2", "insert": "ergo_insert_b2",
+                    "pressure_die": "ergo_pressure_die", "mandrel": "ergo_mandrel", "swage_mandrel": "ergo_swage_mandrel",
+                    "bend_die_b3": "ergo_bend_die_b3", "clamp_b3": "ergo_clamp_b3", "insert_b3": "ergo_insert_b3"}
+
+
 def g_handlebar_family(it, ctx):
-    fam = make_handlebar_family.family()
+    ergo = it["case"] == "ergo"
+    fam = make_handlebar_family.family(it["case"])
     n = ctx["numbers"]
-    tools = {k: n.get(src, "") for k, src in FAMILY_TOOL_SOURCE.items()}
-    sh = handlebar_family_drawing.family_sheet(fam, it["number"], n.get("handlebar", ""), tools)
+    tools = {k: n.get(src, "") for k, src in (ERGO_TOOL_SOURCE if ergo else FAMILY_TOOL_SOURCE).items()}
+    sh = handlebar_family_drawing.family_sheet(fam, it["number"], n.get("ergo_handlebar" if ergo else "handlebar", ""), tools)
     specs = make_handlebar_family.part_specs(fam)
     shape = Compound([s_.shape for s_ in specs])
     return dict(sheet=sh, parts=specs, assembly=f"{it['number']}_SIZES", shape=shape,
@@ -319,6 +325,9 @@ BEND_TOOLS = {
     "insert_straight": ("CLAMP_INSERT_STRAIGHT", "B1・B3 用。曲げ型のポケットにボルト締結 (協議)。"),
     "clamp": ("CLAMP_DIE_B2", "B2 用。溝は B1 の曲げ部に沿う (3Dデータによる)。"),
     "insert": ("CLAMP_INSERT_B2", "B2 用。溝は B1 の曲げ部に沿う (3Dデータによる)。"),
+    "bend_die_b3": ("BEND_DIE_B3", "B3 (下ハンドル) 用の扇形型。溝は管外径 + 片側 {c:g}、曲げ半径 R{R:g} (溝中心)。切欠きに B3 用インサートをボルト締結 (協議)。"),
+    "clamp_b3": ("CLAMP_DIE_B3", "B3 用。合わせ面と溝は B2 の曲げ部に沿う (3Dデータによる)。"),
+    "insert_b3": ("CLAMP_INSERT_B3", "B3 用。合わせ面と溝は B2 の曲げ部に沿う (3Dデータによる)。"),
     "pressure_die": ("PRESSURE_DIE", "全曲げ共用。曲げ型とのすきま {g:g}。"),
     "wiper": ("WIPER_DIE", "全曲げ共用。先端は曲げ型の溝に合わせて仕上げる (フェザーエッジ)。"),
     "mandrel": ("BALL_MANDREL", "ボール {n} 個、管内径とのすきま片側 {m:g}。リンクはメーカーと協議。"),
@@ -329,10 +338,11 @@ BEND_TOOLS = {
 
 def g_bend_tool(which):
     def g(it, ctx):
-        p, tp, bar, rep, tools, prep, parts = handlebar_case(it["case"])
+        p, tp, bar, rep, sets, prep, parts = handlebar_case(it["case"])
+        tools = sets["B3" if which.endswith("_b3") else "B2"]
         t = parts[which]
         en, note = BEND_TOOLS[which]
-        mr = tools["plan"][make_handlebar.SETUP]["mandrel"]
+        mr = max((b["mandrel"] for b in tools["plan"].values()), key=lambda m: m["balls"])
         note = note.format(c=tp.groove_clr, R=tools["arc"].R, g=tp.pd_gap, n=mr["balls"], m=tp.mandrel_clr)
         surface = "溝面" if not which.startswith("mandrel") and which != "swage_mandrel" else "外周面"
         info = dict(number=it["number"], title=it["title"], material=t["material"][0], finish=t["material"][1], up=1,
@@ -347,9 +357,38 @@ def g_bend_tool(which):
     return g
 
 
+def g_bend_assembly_b3(it, ctx):
+    """Set-up of the drop bend of a bar whose drop has its own die (AC-1303)."""
+    p, tp, bar, rep, sets, prep, parts = handlebar_case(it["case"])
+    tools, n = sets["B3"], ctx["numbers"]
+    keys = ["bend_die", "clamp", "insert", "pressure_die"]
+    mand = Compound([tools["mandrel_shank"], *tools["mandrel_balls"]])
+    dim = Compound([tools[k] for k in keys])
+    shape = Compound([tools[k] for k in keys] + [mand, tools["tube"]])
+    bb = dim.bounding_box()
+    st = tb.TOOL_STEEL[0].split(" (")[0]
+    bom = [("曲げ型 (B3)", n["ergo_bend_die_b3"], st, 1, ""), ("クランプ型 (B3)", n["ergo_clamp_b3"], st, 1, ""),
+           ("クランプインサート (B3)", n["ergo_insert_b3"], st, 1, ""), ("プレッシャー型", n["ergo_pressure_die"], st, 1, ""),
+           ("ボールマンドレル", n["ergo_mandrel"], st, 1, ""),
+           ("曲げ途中の管 (B1・B2 曲げ後)", it["product"], tb.BENDING_TEMPER.get(p.material, p.material), 1, "参考")]
+    mass = (sum(tools[k].volume for k in keys) + mand.volume) / 1000 * 7.8
+    b = tools["plan"][(1, "B3")]
+    info = dict(number=it["number"], title=it["title"], up=1, block=(bb.size.X, bb.size.Y, bb.size.Z), dim_shape=dim,
+                bom=bom, parts_count=6, mass_g=mass,
+                notes=[_product_note(it, ctx, "回転引き曲げ、右側 B3 (下ハンドル) の段取り。曲げ型軸 Z、接点 (0, -R, 0)。"),
+                       f"曲げ角 {b['angle']:g}°、オーバーベンド {b['springback']['overbend_deg']:g}° (O 材、試し曲げで補正)。",
+                       "B2 との間の直線が短いので、クランプは B2 の曲げ部をつかむ。ワイパー型は使わない (R/D 3 以上)。",
+                       f"B1・B2 は R{p.r_hood:g} の曲げ型 {n['bend_die']} とワイパー型 {n['bend_wiper']} を AC-1301 と共用。"
+                       f"B1 は直線クランプ {n['bend_clamp']}・{n['bend_insert']}、B2 は {n['ergo_clamp_b2']}・{n['ergo_insert_b2']}。",
+                       "左側は逆勝手 (両方向曲げ機) で同じ型を使う。"])
+    sh = tool.assembly_sheet(shape, info)
+    return dict(sheet=sh, parts=make_handlebar.setup_specs(p, tools, it["number"], "B3"),
+                assembly=f"{it['number']}_BENDING_SETUP_B3", shape=shape, design=_design(prep), kind="型組立")
+
+
 def g_bend_assembly(it, ctx):
-    p, tp, bar, rep, tools, prep, parts = handlebar_case(it["case"])
-    n = ctx["numbers"]
+    p, tp, bar, rep, sets, prep, parts = handlebar_case(it["case"])
+    tools, n = sets["B2"], ctx["numbers"]
     keys = ["bend_die", "clamp", "insert", "pressure_die", "wiper"]
     mand = Compound([tools["mandrel_shank"], *tools["mandrel_balls"]])
     shape = Compound([tools[k] for k in keys] + [mand, tools["tube"]])
@@ -387,6 +426,11 @@ SOURCES = {
     "bend_pressure_die": g_bend_tool("pressure_die"), "bend_wiper": g_bend_tool("wiper"),
     "bend_mandrel": g_bend_tool("mandrel"), "swage_die": g_bend_tool("swage_die"),
     "swage_mandrel": g_bend_tool("swage_mandrel"),
+    "ergo_handlebar": g_handlebar, "ergo_family": g_handlebar_family, "ergo_assembly_b3": g_bend_assembly_b3,
+    "ergo_bend_die_b3": g_bend_tool("bend_die_b3"), "ergo_clamp_b3": g_bend_tool("clamp_b3"),
+    "ergo_insert_b3": g_bend_tool("insert_b3"), "ergo_clamp_b2": g_bend_tool("clamp"), "ergo_insert_b2": g_bend_tool("insert"),
+    "ergo_pressure_die": g_bend_tool("pressure_die"), "ergo_mandrel": g_bend_tool("mandrel"),
+    "ergo_swage_mandrel": g_bend_tool("swage_mandrel"),
 }
 
 

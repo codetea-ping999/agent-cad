@@ -20,7 +20,8 @@ SHARED_TOOLS = ("bend_die", "clamp", "insert", "clamp_straight", "insert_straigh
                 "mandrel", "swage_die", "swage_mandrel")
 FIXED_BY_TOOLS = ("reach", "drop", "flare_deg", "sweep_deg", "clamp_d", "grip_d", "taper_len", "wall_clamp", "sink_exp",
                   "nose_len", "wall_butt", "butt_len", "butt_taper_len", "wall_grip", "r_shoulder", "r_hood", "r_drop",
-                  "hood_bend_deg", "drop_len", "material")
+                  "hood_bend_deg", "drop_len", "drop_end_deg", "width_at", "material")
+B3_TOOLS = ("bend_die_b3", "clamp_b3", "insert_b3")      # bars whose drop bend has its own die (r_drop != r_hood)
 MACHINE = {1: "右曲げ", -1: "左曲げ", 0: "不可"}
 
 
@@ -47,19 +48,31 @@ def cnc_program(p, tp, plan=None):
                 continue
             b = pl[(s, r["bend"])]
             out.append(dict(side=s, step=i + 1, bend=r["bend"], Y=r["L"], B=r["R_rot"], C=r["A_machine"], C_design=r["A"],
-                            radius=r["radius"], clamp="B2 倣い" if b["contoured_clamp"] else "直線",
+                            radius=r["radius"], clamp=f"{r['bend']} 倣い" if b["contoured_clamp"] else "直線",
                             machine=MACHINE[b["machine_up"]], cut_after=None))
     return out
+
+
+def bar_tooling(p, tp):
+    """(process report, {tool key: part}, {bend: tool set}) of a bar over all its bending set-ups:
+    B2, and B3 where the drop bend has a die of its own."""
+    sets = {"B2": tb.tool_set(p, tp, (1, "B2"))}
+    if p.r_drop != p.r_hood:
+        sets["B3"] = tb.tool_set(p, tp, (1, "B3"))
+    prep = verify_process(p, tp, sets["B2"], {k: v for k, v in sets.items() if k != "B2"})
+    parts = tb.tool_parts(p, tp, sets["B2"], (1, "B2"))
+    if "B3" in sets:
+        more = tb.tool_parts(p, tp, sets["B3"], (1, "B3"))
+        parts.update({k: more[k[:-3]] for k in B3_TOOLS})
+    return prep, {k: parts[k] for k in (*SHARED_TOOLS, *(B3_TOOLS if "B3" in sets else ()))}, sets
 
 
 def verify_size(name, p, tp):
     bar = hb.build(p)
     geo = hb.checks(p, bar)
-    tools = tb.tool_set(p, tp)
-    prep = verify_process(p, tp, tools)
-    parts = tb.tool_parts(p, tp, tools)
-    sig = {k: rl.geometry_signature(parts[k]["shape"]) for k in SHARED_TOOLS}
-    vol = {k: round(parts[k]["shape"].volume, 1) for k in SHARED_TOOLS}
+    prep, parts, _ = bar_tooling(p, tp)
+    sig = {k: rl.geometry_signature(v["shape"]) for k, v in parts.items()}
+    vol = {k: round(v["shape"].volume, 1) for k, v in parts.items()}
     return dict(name=name, part_no=hf.PART_NO.get(name, name), params=asdict(p), bar=bar, geometry=geo, process=prep,
                 cnc=cnc_program(p, tp, prep["bending"]), tool_signature=sig, tool_volume=vol, blank=prep["blank"],
                 swaging=prep["swaging"], mass_g=geo["mass_g"], solution=geo["solution"],
@@ -73,6 +86,7 @@ def verify_family(sizes=None, reference=None, tp=None):
     tp = tp or hf.family_tp(sizes)
     res = {name: verify_size(name, p, tp) for name, p in sizes.items()}
     ref = res[reference]
+    shared = tuple(ref["tool_signature"])
     rules = []
     for name, r in res.items():
         rules.append(_rule(f"{name}.part", r["pass_"], r["failed"], [], "geometry, process and tool checks of the size"))
@@ -80,7 +94,7 @@ def verify_family(sizes=None, reference=None, tp=None):
             v, v0 = r["params"][k], ref["params"][k]
             if v != v0:
                 rules.append(_rule(f"{name}.fixed.{k}", False, v, v0, "set by the shared tools"))
-        for k in SHARED_TOOLS:
+        for k in shared:
             rules.append(_rule(f"{name}.tool.{k}.shared", r["tool_signature"][k] == ref["tool_signature"][k],
                                r["tool_signature"][k], ref["tool_signature"][k],
                                f"same B-rep as the {reference} tool (face types, areas, centres)"))
@@ -89,7 +103,7 @@ def verify_family(sizes=None, reference=None, tp=None):
     widths = [p.width for p in sizes.values()]
     rules.append(_rule("family.widths_distinct", len(set(widths)) == len(widths), widths, "distinct", "one size per width"))
     tools = [dict(tool=k, shared=all(r["tool_signature"][k] == ref["tool_signature"][k] for r in res.values()),
-                  volume_mm3=ref["tool_volume"][k]) for k in SHARED_TOOLS]
+                  volume_mm3=ref["tool_volume"][k]) for k in shared]
     return dict(reference=reference, process_params=asdict(tp), sizes=res, tools=tools,
                 min_reach_with_tools=hf.min_reach(sizes[reference]), min_drop_with_tools=hf.min_drop(sizes[reference]),
                 rules=rules, pass_=all(r["pass"] for r in rules), failed=[r["check"] for r in rules if not r["pass"]])

@@ -115,7 +115,7 @@ def measure(p, bar, walls=True):
         m["clamp_zone"] = right[0]["y_clamp"] - left[0]["y_clamp"]
         m["taper_len"] = abs(right[0]["y_grip"] - right[0]["y_clamp"])
     # bend tori (axis not along Y): major radii
-    tori = []
+    tori, b1_y = [], []
     for f in bar.faces():
         s = _surf(f)
         if s.GetType() != GeomAbs_Torus:
@@ -124,7 +124,11 @@ def measure(p, bar, walls=True):
         if abs(abs(d.Y()) - 1) < 1e-6 and math.hypot(o.X(), o.Z()) < 1e-6:
             continue                                   # a blend of the taper (revolved about the bar axis)
         tori.append(t.MajorRadius())
+        if abs(abs(d.Z()) - 1) < 1e-6:                 # shoulder bend: axis vertical
+            b1_y.append(o.Y())
     m["tori"] = tori
+    if b1_y:                                           # c-c at the hoods: where the shoulder bends end
+        m["hood_width"] = (max(b1_y) - min(b1_y)) + 2 * p.r_shoulder * math.cos(math.radians(p.sweep_deg))
     if not walls:
         return m
     # walls: sections normal to the centreline at stations
@@ -155,6 +159,18 @@ def measure(p, bar, walls=True):
 def _area(ring):
     from shapely.geometry import Polygon
     return Polygon(ring).area
+
+
+def end_width(p, sol=None):
+    """c-c at the drop ends, from the parameters."""
+    return 2 * float(hb.path(p, 1, sol)[-1].end()[0][1])
+
+
+def shape_notes(p):
+    if not (p.sweep_deg or p.flare_deg or p.drop_end_deg):
+        return []
+    return [f"ブラケット部は前方へ {_fmt(p.sweep_deg)}° 内向き、下ハンドルは {_fmt(p.flare_deg)}° 外開き、"
+            f"端部は後方へ {_fmt(p.drop_end_deg)}° 下がり。呼び幅はブラケット部の管中心間。"]
 
 
 def taper_end_station(p):
@@ -248,7 +264,11 @@ def _sheet(p, bar, dwg_no, size, k):
     sh.centerline(fs((0, 0, Rc + 6)), fs((0, 0, zE - Rg - 6)), ext=0)
     if "width" in m:
         sh.dim(fs((0, -yE, zE)), fs((0, yE, zE)), -(Rg * k + 14), _fmt(m["width"]))
-        D.rec("width", m["width"], p.width, _fmt(m["width"]))
+        D.rec("width", m["width"], end_width(p, sol), _fmt(m["width"]))
+        if p.width_at == "hoods":
+            yh = m["hood_width"] / 2
+            sh.dim(fs((0, -yh, 0)), fs((0, yh, 0)), Rc * k + 30, _fmt(m["hood_width"]))
+            D.rec("hood_width", m["hood_width"], p.width, _fmt(m["hood_width"]))
         sh.dim(fs((0, yE, 0)), fs((0, yE, zE)), -(Rg * k + 16), _fmt(m["drop"]), u=(0, -1))
         D.rec("drop", m["drop"], p.drop, _fmt(m["drop"]))
         for q in m["ends"]:
@@ -296,7 +316,7 @@ def _sheet(p, bar, dwg_no, size, k):
     if len(m["ends"]) == 2:
         L3 = xb - m["end_x"]
         sh.dim(rs((xb, yE, zE)), rs((m["end_x"], yE, zE)), -(Rg * k + 10), _fmt(L3), u=(-1, 0))
-        D.rec("drop_len", L3, p.drop_len, _fmt(L3))
+        D.rec("drop_len", L3, b3.end()[0][0] - segs["L3"].end()[0][0], _fmt(L3))
     for nm, intent, ang in (("B2", p.r_hood, 45), ("B3", p.r_drop, -45)):
         g = segs[nm]
         rr = [r for r in m["tori"] if abs(r - intent) < 1e-3]
@@ -339,9 +359,10 @@ def _sheet(p, bar, dwg_no, size, k):
              "クランプ部中央にセンターマーク、両側に ±10° の角度目盛 (2° ピッチ) をレーザー刻印。",
              "曲げ部の外側肉厚は 0.85 以上、偏平率 (長径-短径)/外径 5 % 以下。",
              "強度は ISO 4210-5 (競技用) のハンドルバー試験に合格すること。",
+             *shape_notes(p),
              "図示なき形状は3Dモデル (STEP AP242、同図番) による。"]
     W, H = sh.size
-    ybot = _notes(sh, notes, (16, 108))
+    ybot = _notes(sh, notes, (16, 108 + 5.2 * len(shape_notes(p))))
     # wall table (measured)
     wi = wall_intents(p)
     wrows = []

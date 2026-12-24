@@ -27,11 +27,23 @@ def test_through_finds_a_tube_sticking_out():
     assert shape.through(post + stay(20), k, 31.8, at, +1) > 100.0
 
 
-def test_round_bar_keeps_the_hood_where_it_was():
-    old, new = hb.HandlebarParams(width=400), rider.road_bar(width=400)
-    (a, ya), (b, yb) = rider.hood_offset(old), rider.hood_offset(new)
-    assert a == pytest.approx(b, abs=1e-6) and ya == pytest.approx(yb, abs=1e-6)
+def test_ergonomic_bar_keeps_the_hood_where_it_was():
+    old, new = hb.HandlebarParams(width=400), rider.road_bar(400.0)
+    grip, y = rider.hood_offset(new)
+    assert grip == pytest.approx((76.8, 15.8), abs=2.0) and y == pytest.approx(200.0, abs=2.0)    # the frame was fitted to this
     segs = hb.path(new)
-    assert -segs[-1].end()[0][2] == pytest.approx(125.0, abs=1e-6)          # drop
-    assert segs[-1].t0[2] < 0 and segs[-1].t0[0] < 0                       # ends fall to the rear
-    assert hb.path(old)[-1].t0[2] == pytest.approx(0.0, abs=1e-9)          # AC-1301 unchanged
+    assert -segs[-1].end()[0][2] == pytest.approx(125.0, abs=1e-3)          # drop
+    assert segs[-1].t0[2] < 0 and segs[-1].t0[0] < 0                        # ends fall to the rear
+    assert hb.path(old)[-1].t0[2] == pytest.approx(0.0, abs=1e-9)           # AC-1301 unchanged
+
+
+def test_released_stem_and_frame_reach_are_kept():
+    g = config_for().design.geometry
+    assert g.stem_length == 90.0 and g.reach == pytest.approx(383.2, abs=1.0)
+    assert g.stack == pytest.approx(526.9, abs=2.0)
+
+
+def test_hoods_toe_in():
+    segs = hb.path(rider.road_bar(400.0), 1)
+    t = Vector(*[s for s in segs if s.name == "B2"][0].point(rider.LEVER_S)[1])
+    assert t.Y < 0                                                          # +Y half points inward

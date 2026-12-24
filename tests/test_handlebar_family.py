@@ -1,4 +1,5 @@
 import dataclasses
+import math
 import pytest
 from agent_cad.parts import handlebar as hb, handlebar_family as hf, handlebar_family_drawing as hfd
 from agent_cad.process import tube_bending as tb
@@ -83,3 +84,44 @@ def test_family_drawing_passes_and_its_tables_enter_the_fingerprint(fam):
     fp = rl.fingerprint(sh, shape)
     sh.meta["cnc_table"][0][4] = "92 (90)"
     assert rl.fingerprint(sh, shape) != fp
+
+
+# ---------------------------------------------------------------------------- ergonomic family (AC-1303/1304)
+@pytest.fixture(scope="module")
+def ergo():
+    return fc.verify_family(hf.ERGO_SIZES, hf.ERGO_REFERENCE, hf.ergo_tp())
+
+
+def test_ergonomic_sizes_pass_on_shared_tools(ergo):
+    assert ergo["pass_"], ergo["failed"]
+    assert all(t["shared"] for t in ergo["tools"])
+    assert set(fc.B3_TOOLS) <= {t["tool"] for t in ergo["tools"]}
+
+
+def test_ergonomic_shape():
+    for p in hf.ERGO_SIZES.values():
+        s = {x.name: x for x in hb.path(p, 1)}
+        t = s["B2"].t0
+        assert math.degrees(math.atan2(-t[1], t[0])) == pytest.approx(3.0, abs=0.05)      # hoods toe in
+        taper_end = p.clamp_zone_w / 2 + p.taper_len
+        assert hb.solve(p).L0 - taper_end == pytest.approx(60.0, abs=0.5)
+    with pytest.raises(ValueError):
+        hb.solve(dataclasses.replace(hf.ergo(400.0), reach=78.0))                         # shorter than the dies allow
+
+
+def test_unbendable_drop_is_caught_with_the_old_tooling():
+    """R74 right behind the hood bend leaves no straight to grip: the first AC-1303 draft."""
+    rep = fc.verify_family({"ergo400": hf.ergo(400.0)}, "ergo400", hf.family_tp())
+    assert not rep["pass_"]
+
+
+def test_released_tools_are_reused_by_the_ergonomic_bar(fam, ergo):
+    a, b = (f["sizes"][f["reference"]]["tool_signature"] for f in (fam, ergo))
+    assert [k for k in ("bend_die", "clamp_straight", "insert_straight", "wiper", "swage_die") if a[k] != b[k]] == []
+
+
+@pytest.mark.parametrize("p, tp", [(hb.HandlebarParams(), hf.family_tp()), (hf.ergo(400.0), hf.ergo_tp())])
+def test_die_inserts_stay_clear_of_the_spindle(p, tp):
+    rules = {r["check"]: r for r in fc.bar_tooling(p, tp)[0]["rules"]}
+    hit = [r for k, r in rules.items() if "insert_vs_spindle" in k]
+    assert hit and all(r["pass"] for r in hit)

@@ -22,7 +22,9 @@ CNC_COLUMNS = ("part_no", "side", "step", "bend", "Y", "B", "C", "C_design", "ra
 
 
 @lru_cache(None)
-def family():
+def family(case="family"):
+    if case == "ergo":
+        return verify_family(hf.ERGO_SIZES, hf.ERGO_REFERENCE, hf.ergo_tp())
     return verify_family()
 
 
@@ -43,9 +45,9 @@ def cnc_rows(fam):
     return rows
 
 
-def make(out="out/handlebar_family", do_render=True, dwg_no="AC-1302", detail_no="AC-1301"):
+def make(out="out/handlebar_family", do_render=True, dwg_no="AC-1302", detail_no="AC-1301", which="family"):
     os.makedirs(out, exist_ok=True)
-    fam = family()
+    fam = family(which)
     xchk = []
     for spec, (name, s) in zip(part_specs(fam), fam["sizes"].items()):
         path = f"{out}/{name}_7075.step"
@@ -75,10 +77,16 @@ def make(out="out/handlebar_family", do_render=True, dwg_no="AC-1302", detail_no
     return rep
 
 
-if __name__ == "__main__":
-    r = make()
+def report(r):
     for n, s in r["sizes"].items():
         print(n, s["part_no"], f"{s['mass_g']:.1f} g", "L0", s["solution"]["L0"], "blank", s["blank"]["cut_length"],
               "pass=", s["pass_"], s["failed"])
     print("tools shared:", all(t["shared"] for t in r["tools"]), "pass=", r["pass"], r["failed"])
-    sys.exit(0 if r["pass"] else 1)
+
+
+if __name__ == "__main__":
+    ok = True
+    for r in (make(), make("out/handlebar_ergo", dwg_no="AC-1304", detail_no="AC-1303", which="ergo")):
+        report(r)
+        ok &= r["pass"]
+    sys.exit(0 if ok else 1)

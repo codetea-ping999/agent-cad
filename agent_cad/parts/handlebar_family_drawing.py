@@ -16,11 +16,12 @@ from ..drawing.sheet import Sheet, View, A2
 from ..drawing.tool import table
 from ..process import tube_bending as tb
 from . import handlebar as hb
-from .handlebar_drawing import measure, MATERIAL_SPEC, SHAPE_TOL, TOL_CLASS, RA_GENERAL, _fmt, _scale_text, _notes
+from .handlebar_drawing import measure, end_width, shape_notes, MATERIAL_SPEC, SHAPE_TOL, TOL_CLASS, RA_GENERAL, _fmt, _scale_text, _notes
 
 TOOL_LABEL = {"bend_die": "曲げ型", "clamp": "クランプ型 (B2 倣い)", "insert": "クランプインサート (B2 倣い)",
               "clamp_straight": "クランプ型 (直線)", "insert_straight": "クランプインサート (直線)",
               "pressure_die": "プレッシャー型", "wiper": "ワイパー型", "mandrel": "ボールマンドレル",
+              "bend_die_b3": "曲げ型 (B3)", "clamp_b3": "クランプ型 (B3 倣い)", "insert_b3": "クランプインサート (B3 倣い)",
               "swage_die": "スエージ型", "swage_mandrel": "スエージマンドレル"}
 
 
@@ -60,15 +61,20 @@ def family_sheet(fam, dwg_no, detail_no, tool_numbers, k=0.5):
     fs, rs = front.to_sheet, right.to_sheet
     Rc, Rg = p.clamp_d / 2, p.grip_d / 2
     yE, zE = m["ends"][1][1], -m["drop"]
+    hoods = p.width_at == "hoods"
+    wkey = "hood_width" if hoods else "width"
     sh.centerline(fs((0, 0, Rc + 6)), fs((0, 0, zE - Rg - 6)), ext=0)
-    sh.dim(fs((0, -yE, zE)), fs((0, yE, zE)), -(Rg * k + 14), "W")
-    _rec(sh, "width_drawn", m["width"], p.width, "W")
+    sh.dim(fs((0, -yE, zE)), fs((0, yE, zE)), -(Rg * k + 14), "WE" if hoods else "W")
+    if hoods:
+        yh = m[wkey] / 2
+        sh.dim(fs((0, -yh, 0)), fs((0, yh, 0)), Rc * k + 14, "W")
+    _rec(sh, "width_drawn", m[wkey], p.width, "W")
     sh.dim(fs((0, yE, 0)), fs((0, yE, zE)), -(Rg * k + 16), _fmt(m["drop"]), u=(0, -1))
     _rec(sh, "drop", m["drop"], p.drop, _fmt(m["drop"]))
     for q in m["ends"]:
         sh.center_mark(fs(q), Rg * k, ext=2)
     fb = front.bbox()
-    sh.text(((fb[0][0] + fb[1][0]) / 2, fb[1][1] + 8), f"図は W{_fmt(p.width)} を示す", 3.5, 0, "center", "bottom")
+    sh.text(((fb[0][0] + fb[1][0]) / 2, fb[1][1] + (24 if hoods else 8)), f"図は W{_fmt(p.width)} を示す", 3.5, 0, "center", "bottom")
     rb = right.bbox()
     sh.centerline(rs((Rc + 6, yE, 0)), rs((-Rc - 6, yE, 0)), ext=0)
     sh.dim(rs((0, yE, 0)), rs((m["reach"], yE, 0)), -(rb[1][1] - rs((0, yE, 0))[1]) - 12, _fmt(m["reach"]), u=(-1, 0))
@@ -80,18 +86,20 @@ def family_sheet(fam, dwg_no, detail_no, tool_numbers, k=0.5):
         s = sizes[n]
         q = hb.HandlebarParams(**s["params"])
         mm = measure(q, s["bar"], walls=False)
-        w = mm["width"]
+        w = mm[wkey]
+        if hoods:
+            _rec(sh, f"{n}.end_width", mm["width"], end_width(q), _fmt(mm["width"]))
         _rec(sh, f"{n}.width", w, q.width, _fmt(w))
         _rec(sh, f"{n}.drop", mm["drop"], q.drop, _fmt(mm["drop"]))
         _rec(sh, f"{n}.reach", mm["reach"], q.reach, _fmt(mm["reach"]))
         if "clamp_zone" in mm:
             _rec(sh, f"{n}.clamp_zone", mm["clamp_zone"], q.clamp_zone_w, _fmt(mm["clamp_zone"]))
-        srows.append([s["part_no"], _fmt(w), _fmt(mm.get("clamp_zone", q.clamp_zone_w)), _fmt(s["solution"]["L0"]),
+        srows.append([s["part_no"], _fmt(w), *([_fmt(mm["width"])] if hoods else []), _fmt(mm.get("clamp_zone", q.clamp_zone_w)), _fmt(s["solution"]["L0"]),
                       _fmt(s["blank"]["cut_length"]), f"{s['mass_g']:.1f}"])
     ty = 245
     xs = 16
     sh.text((xs, ty + 1), "サイズ表", 3.5, 0, "left", "bottom")
-    cols = [("品番", 30), ("W", 14), ("クランプ部", 20), ("Y1 (=L0)", 18), ("素管切断長", 22), ("質量 g", 16)]
+    cols = [("品番", 30), ("W", 14), *([("WE", 16)] if hoods else []), ("クランプ部", 20), ("Y1 (=L0)", 18), ("素管切断長", 22), ("質量 g", 16)]
     table(sh, (xs, ty), cols, srows, rh=6.0, size=3.0)
     sh.meta["size_table"] = srows
 
@@ -140,6 +148,7 @@ def family_sheet(fam, dwg_no, detail_no, tool_numbers, k=0.5):
              f"第1曲げまでの送り Y1、素管切断長、スエージの開始位置 (クランプ部長さ) だけ。",
              f"リーチ {_fmt(p.reach)}・ドロップ {_fmt(p.drop)} は曲げ半径 R{_fmt(p.r_shoulder)} の型で決まる。"
              f"これより短いリーチ (最小 {_fmt(fam['min_reach_with_tools'])}) は別の曲げ型が必要。",
+             *shape_notes(p),
              "クランプ部長さが 110 未満のサイズ (W380・W360) はステム脇に片側 30・20 しか残らない。"
              "ライト・サイコン台座は可、クリップオンバーは不可。",
              "曲げ角 C はスプリングバック分の推定オーバーベンド込み。初品の試し曲げで補正する。",
