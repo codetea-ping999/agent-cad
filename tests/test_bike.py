@@ -3,7 +3,7 @@ The full interference sweep (~3 min) runs in scripts.make_bike; here a build plu
 cheap rules."""
 import math
 import pytest
-from build123d import Location
+from build123d import Location, Vector
 from agent_cad.bike.geometry import FrameGeometry, solve
 from agent_cad.bike.core import Component, Bom, Port, mate, MateError
 from agent_cad.bike import checks
@@ -62,7 +62,7 @@ def test_bike_builds_valid(bike):
 def test_bike_bom(bike):
     rows = bike.bom()
     nums = {r["number"] for r in rows}
-    for n in ("AC-2100", "AC-2200", "AC-1001", "AC-1002", "AC-1301", "AC-2401", "AC-2501", "AC-2701"):
+    for n in ("AC-2100", "AC-2200", "AC-1001", "AC-1002", "AC-1303", "AC-2401", "AC-2501", "AC-2701"):
         assert n in nums
     spokes = [r for r in rows if r["name"].startswith("スポーク")]
     assert sum(r["qty"] for r in spokes) == 48
@@ -84,6 +84,103 @@ def test_bike_key_clearances(bike):
     assert checks.distance(placed["rear_rotor"], placed["frame"]) >= 2.0
     assert checks.common_volume(placed["fork"], placed["frame"]) <= 0.5
     assert checks.distance(placed["brake_blade_right"], placed["handlebar"]) >= 10.0
+
+
+def test_flat_mounts_take_bought_brakes(bike):
+    """Threads and holes where SRAM's frame-fit drawing puts them: fork 70 mm apart, 23.5 mm from the axle, face
+    11 mm behind it; stay 34 mm apart, 36.5 mm from the axle, face 16 mm above it. The first design had 25 mm."""
+    import numpy as np
+    from build123d import GeomType
+    b = bike.cfg.std.brake
+    for part, port, (face, first), pitch, r in (("fork", "front_axle", (11.0, 23.5), 70.0, 2.1),
+                                                 ("frame", "rear_axle", (16.0, 36.5), 34.0, 3.6)):
+        c = bike[part]
+        m = c.ports["flat_mount_front" if part == "fork" else "flat_mount_rear"].loc
+        ax, x, z = c.ports[port].loc.position, m.x_axis.direction, m.z_axis.direction
+        assert (m.position - ax).dot(z) == pytest.approx(face, abs=0.01)
+        # the shape is mirrored to right-hand drive (y -> -y); the ports keep the build side
+        s = set()
+        for f in c.shape.faces().filter_by(GeomType.CYLINDER):
+            d = f.axis_of_rotation
+            if d is not None and f.radius and abs(f.radius - r) < 0.01 and abs(abs(d.direction.dot(z)) - 1) < 1e-3:
+                p = d.position
+                a = (Vector(p.X, ax.Y, p.Z) - ax).dot(x)
+                if 0 < a < 120:
+                    s.add(round(a * 2) / 2)
+                    assert abs(p.Y) == pytest.approx(abs(m.position.Y), abs=0.9)
+        assert max(s) - min(s) == pytest.approx(pitch, abs=0.5) and min(s) == pytest.approx(first, abs=0.5), (part, s)
+    assert (b.fm_pitch_front, b.fm_pitch_rear) == (70.0, 34.0)
+
+
+def test_brake_hoses_have_room(bike):
+    bad = [c for c in checks.hose_checks(bike) + checks.fit_checks(bike) if not c["pass"]]
+    assert not bad, bad
+
+
+def test_joined_parts_really_fit(bike):
+    """Every part hangs on the bike by contact, and joined parts do not run into each other."""
+    r = checks.joints(bike)
+    assert not r["floating"], r["floating"]
+    assert not r["overlap"], r["overlap"]
+
+
+def test_joint_check_catches_the_first_designs_faults():
+    """The gaps the earlier check could not see: a loose seat post and a ring that touches nothing."""
+    from types import SimpleNamespace
+    from build123d import Cylinder, Pos, Align
+    def part(n, s):
+        return Component(n, s, Bom("", n, True))
+    seat_tube = Cylinder(16, 100) - Cylinder(14.7, 100)
+    ok = SimpleNamespace(components=[part("frame", seat_tube), part("seatpost", Cylinder(14.65, 100))])
+    loose = SimpleNamespace(components=[part("frame", seat_tube), part("seatpost", Cylinder(13.6, 100))])
+    tight = SimpleNamespace(components=[part("frame", seat_tube), part("seatpost", Cylinder(15.2, 100))])
+    assert checks.joints(ok)["pass"]
+    assert checks.joints(loose)["floating"] == ["seatpost"]
+    assert checks.joints(tight)["overlap"]
+
+
+def test_gap_equals_distance_within_reach():
+    from build123d import Box, Pos, Cylinder
+    a, b = Box(100, 10, 10), Pos(30, 12, 3) * Cylinder(3, 20)
+    assert checks.gap(a, b, 15.0) == pytest.approx(checks.distance(a, b), abs=1e-6)
+    assert checks.gap(a, Pos(0, 200, 0) * b, 15.0) == math.inf
+
+
+# ------------------------------------------------------------------------------ made parts
+def test_rim_and_wheel_sums():
+    from agent_cad.bike import wheels as W
+    from agent_cad.bike.standards import ROAD_DISC as S
+    from build123d import GeomType
+    r = W.rim(S.wheel, S.wheel.spokes, 3.0)
+    holes = [f for f in r.faces() if f.geom_type == GeomType.CYLINDER and f.radius < 4]
+    assert len(holes) >= S.wheel.spokes + 2                 # 24 nipples, the valve through both walls
+    assert r.volume * 2.7e-3 < 600
+    for h in (W.FRONT_HUB, W.REAR_HUB):
+        assert W.rim_checks(S.wheel, h)["pass"]
+    # the offset bed evens out the tension: rear, against a centred bed
+    from dataclasses import replace
+    assert W.spoke_tension(S.wheel, W.REAR_HUB)["ratio"] > W.spoke_tension(S.wheel, replace(W.REAR_HUB, rim_offset=0.0))["ratio"] + 0.1
+    assert W.rotor_checks(160)["pass"] and W.rotor_checks(140, share=0.35)["pass"]
+
+
+def test_rings_reach_the_spider_bolts():
+    from agent_cad.bike.drivetrain import chainring
+    from build123d import Pos, Cylinder
+    for n in (50, 34):
+        ring = chainring(n)
+        for a in (45, 135, 225, 315):
+            q = Pos(55 * math.cos(math.radians(a)), 55 * math.sin(math.radians(a)), 0) * (Cylinder(6.5, 1) - Cylinder(5.2, 1))
+            assert checks.common_volume(ring, q) > 0.99 * q.volume
+
+
+def test_bom_mass_adds_up(bike):
+    assert sum(r["mass_g"] for r in bike.bom()) == pytest.approx(bike.mass_g(), abs=5.0)
+
+
+def test_seatpost_strength():
+    from agent_cad.bike import fittings, strength
+    r = strength.seatpost(fittings.seatpost(27.2, 250.0, 20.0), 27.2, 170.0, fittings.trough_x(20.0), 250.0, h=5.0)
+    assert r["pass"]
 
 
 # ------------------------------------------------------------------------------ rider / ergonomics

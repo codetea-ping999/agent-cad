@@ -30,7 +30,7 @@ class FrameGeometry:
     seat_tube_c_top: float = 520.0    # BB centre to seat tube top (seat-clamp top), along the seat tube
     top_tube_drop: float = 40.0       # top tube's head end above its seat end (sloping, measured at axes)
     tt_head_offset: float = 28.0      # top tube axis meets the head axis this far below the head tube top
-    dt_head_offset: float = 40.0      # down tube axis meets the head axis this far above the head tube bottom
+    dt_head_offset: float = 47.0      # down tube axis meets the head axis this far above the head tube bottom
     # rider fit (cockpit)
     saddle_height: float = 725.0      # BB centre to saddle top, along the seat tube
     spacer_stack: float = 10.0        # headset spacers under the stem

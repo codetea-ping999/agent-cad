@@ -13,9 +13,9 @@ from dataclasses import dataclass
 class Wheel:
     bsd: float = 622.0            # ISO 5775 bead seat diameter (700C)
     tyre_w: float = 28.0          # nominal tyre width (28-622)
-    rim_inner_w: float = 21.0     # hookless/tubeless inner width
-    rim_outer_w: float = 26.0
-    rim_h: float = 24.0           # depth from bead seat to spoke bed
+    rim_inner_w: float = 21.0     # tubeless, hooked bead walls
+    rim_outer_w: float = 24.0
+    rim_h: float = 26.0           # depth from bead seat to spoke bed
     spokes: int = 24
 
     @property
@@ -67,8 +67,18 @@ class Brake:
     rotor_rear: float = 140.0
     rotor_t: float = 1.8
     rotor_bcd: float = 44.0       # 6-bolt interface (ISO 4210 does not fix it; open de-facto)
-    # flat mount: two M5 bolts 25 mm apart (front adaptor to 160, rear direct 140)
-    fm_bolt_pitch: float = 25.0
+    # flat mount (SRAM "2024 road frame fit specifications" and "Disc brake caliper mounting
+    # specifications"): bolts 70 mm apart on the fork, 34 mm on the chainstay. (A, B) = the mount
+    # face behind / above the axle, and the nearer bolt along the face from the axle.
+    fm_pitch_front: float = 70.0
+    fm_pitch_rear: float = 34.0
+    fm_front: tuple = (11.0, 23.5)       # fork for 140/160 rotors, caliper on the front bracket
+    fm_rear: tuple = (16.0, 36.5)        # chainstay, 140 rotor, caliper direct
+    fm_caliper_front: tuple = (21.0, 45.0)   # the caliper itself at a 160 rotor
+    fm_from_rotor: float = 12.2          # bolt line outboard of the rotor's inner face (P. Verdone, 2026)
+    fm_boss_d: float = 14.0              # smallest boss under a bolt head
+    fm_slot: tuple = (7.2, 8.7)          # through hole in the stay: along the mount, across (lateral setting)
+    fm_stay_t: float = 25.0              # thickness clamped at the rear (10-40 in steps of 5)
 
 
 @dataclass(frozen=True)

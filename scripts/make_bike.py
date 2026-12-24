@@ -120,7 +120,7 @@ def renders(A, out, riders=None):
             tmp.append(p)
         files.append(_panel(tmp, [POSTURES[n]["label"] + " 骨格＋筋肉" for n in riders],
                             f"{out}/rider_postures_anatomy.png", 2))
-    for v, z in (("side_drive", 1.0), ("three_quarter", 1.0), ("front", 2.0), ("top", 1.0)):
+    for v, z in (("side_drive", 1.65), ("three_quarter", 1.5), ("front", 2.0), ("top", 1.5)):
         p = f"{out}/bike_{v}.png"
         render(items, p, v, size=(2400, 1600), zoom=z)
         files.append(p)
@@ -129,8 +129,10 @@ def renders(A, out, riders=None):
     render(items, f"{out}/bike_detail_drivetrain.png", ((-0.35, 1, -0.25), (0, 0, 1)), size=(2000, 1400),
            zoom=3.0, focus=((k.rear_axle.X) / 2, -30, 20))
     render(items, f"{out}/bike_detail_cockpit.png", ((-0.8, 0.7, -0.4), (0, 0, 1)), size=(2000, 1400),
-           zoom=3.2, focus=(k.head_top.X + 40, 0, k.head_top.Z + 20))
-    files += [f"{out}/bike_detail_drivetrain.png", f"{out}/bike_detail_cockpit.png"]
+           zoom=3.6, focus=(k.head_top.X + 90, 0, k.head_top.Z - 10))
+    render(items, f"{out}/bike_detail_seat_cluster.png", ((-0.7, 0.75, -0.3), (0, 0, 1)), size=(2000, 1400),
+           zoom=4.0, focus=(k.tt_seat.X, 0, k.tt_seat.Z + 40))
+    files += [f"{out}/bike_detail_{n}.png" for n in ("drivetrain", "cockpit", "seat_cluster")]
     return files
 
 

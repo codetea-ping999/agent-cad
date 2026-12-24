@@ -24,6 +24,7 @@ Coordinates: bike side view, X forward, Z up, origin at the BB centre (the skele
 from __future__ import annotations
 import math
 from dataclasses import dataclass, field, replace, asdict
+from build123d import Vector
 
 # ------------------------------------------------------------------------------ body data
 # AIST 2003 young adults (20-35 y): p50 values; stature also as p5/p95 for scaling.
@@ -388,18 +389,25 @@ def solve_fit(r: Rider = Rider(), t: FitTargets = FitTargets()) -> Fit:
 HOOD_GRIP_UP = 22.0
 
 
+LEVER_S = 6.5                 # lever band centre on the hood bend, mm past its start (keeps the grip where the frame was fitted)
+
+
+def road_bar(width=400.0, **kw):
+    """The complete bike's drop bar: the ergonomic bar AC-1303 (parts/handlebar_family.ergo) --
+    thick tops, hoods toed in along the forearms, one long flared R74 drop curve."""
+    from ..parts.handlebar_family import ergo
+    return ergo(width, **kw)
+
+
 def hood_offset(bar_params):
     """Hood grip point relative to the bar clamp centre (bar frame = world, bar level): the
     centre of the hand wrapped round the lever hood, 25 mm along the bar from the lever's band
     and HOOD_GRIP_UP above the bar axis (the hood top is 38 mm up; see fittings.lever)."""
     from ..parts import handlebar as hb
     b2 = [s for s in hb.path(bar_params, 1) if s.name == "B2"][0]
-    p, tg = b2.point(8.0)
-    tx, tz = tg[0], tg[2]
-    n = math.hypot(tx, tz)
-    tx, tz = tx / n, tz / n
-    ux, uz = -tz, tx
-    return (p[0] + 25.0 * tx + HOOD_GRIP_UP * ux, p[2] + 25.0 * tz + HOOD_GRIP_UP * uz), p[1]
+    p, t = (Vector(*v) for v in b2.point(LEVER_S))
+    q = p + t * 25.0 + (Vector(0, 0, 1) - t * t.Z).normalized() * HOOD_GRIP_UP
+    return (q.X, q.Z), q.Y
 
 
 SIT_LOCAL = (-30.0, 44.0)     # sit point in the saddle frame (rail clamp origin): fittings.saddle
@@ -490,6 +498,7 @@ def design(r: Rider = Rider(), t: FitTargets = FitTargets(), base=None, stem=Non
 TRAIL_TARGET = 57.0
 FORK_OFFSETS = (43.0, 45.0, 47.0, 50.0, 53.0, 55.0)
 STEM_LENGTHS = (70.0, 80.0, 90.0, 100.0, 110.0)
+RELEASED_STEM, STEM_TIE = 90.0, 2.0      # AC-1001 as drawn; mm of reach error it may lose by
 HTA_RANGE = (70.5, 73.5)
 
 
@@ -535,8 +544,10 @@ def _proportional(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_
                     errors.append(f"torso {torso}° / BSD {bsd:.0f} / stem {sp.length:.0f}: {e}")
                     continue
                 err = d.geometry.reach - reach_at_stack(d.geometry.stack)[0]
-                if best is None or abs(err) < abs(best[0]):
-                    best = (err, d)
+                # the released 90 mm stem wins a near tie: makers' own scatter on that line is SD 3.6 mm
+                cost = abs(err) - (STEM_TIE if sp.length == RELEASED_STEM else 0.0)
+                if best is None or cost < best[2]:
+                    best = (err, d, cost)
             if best is None:
                 continue
             d = best[1]
@@ -554,11 +565,9 @@ def _proportional(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_
 
 def _design(r, t, base, stem, bar, std, post_setbacks, ht_min, seat_angle_range) -> Design:
     from ..parts.stem import StemParams, frame as stem_frame
-    from ..parts.handlebar import HandlebarParams
     stem = stem or StemParams()
     fit = solve_fit(r, t)
-    bar = replace(bar or HandlebarParams(), width=fit.bar_width,
-                  clamp_zone_w=BAR_CLAMP_ZONE.get(fit.bar_width, 110.0))
+    bar = replace(bar, width=fit.bar_width, clamp_zone_w=BAR_CLAMP_ZONE.get(fit.bar_width, 110.0)) if bar else road_bar(fit.bar_width)
     notes = []
     # ---- seat: rail clamp under the sit point; seat angle puts the post axis post_setback ahead
     clamp = (fit.sit[0] - SIT_LOCAL[0], fit.sit[1] - SIT_LOCAL[1])

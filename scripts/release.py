@@ -24,12 +24,12 @@ from agent_cad.drawing.check import check_sheet
 from agent_cad.drawing.render import to_pdf, to_dxf
 from agent_cad.drawing.sheet import Sheet, A3
 from agent_cad.drawing import tool
-from agent_cad.parts import stem, stem_drawing, bracket, bracket_drawing, housing, housing_drawing, handlebar as hb, handlebar_drawing
+from agent_cad.parts import stem, stem_drawing, bracket, bracket_drawing, housing, housing_drawing, handlebar as hb, handlebar_drawing, handlebar_family_drawing
 from agent_cad.process import forging as fg, diecast as dc, molding as mo, tube_bending as tb
 from agent_cad.verify.forging_check import verify_forging
 from agent_cad.verify.diecast_check import verify_diecast
 from agent_cad.verify.molding_check import verify_molding
-from scripts import make_stem, make_diecast, make_molding, make_handlebar
+from scripts import make_stem, make_diecast, make_molding, make_handlebar, make_handlebar_family
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REGISTRY = os.path.join(ROOT, "release", "registry.json")
@@ -72,8 +72,7 @@ def mould_case(case):
 
 @lru_cache(None)
 def handlebar_case(case):
-    p, tp, bar, rep, tools, prep = make_handlebar.case(case)
-    return p, tp, bar, rep, tools, prep, tb.tool_parts(p, tp, tools, make_handlebar.SETUP)
+    return make_handlebar.case(case)
 
 
 @lru_cache(None)
@@ -288,10 +287,35 @@ def g_mould_assembly(it, ctx):
 
 
 def g_handlebar(it, ctx):
-    p, tp, bar, rep, tools, prep, parts = handlebar_case(it["case"])
+    p, tp, bar, rep, sets, prep, parts = handlebar_case(it["case"])
     sh = handlebar_drawing.part_sheet(p, bar, it["number"])
     ps = PartSpec(f"{it['number']}_HANDLEBAR", bar, make_handlebar.BAR_RGB, p.material, hb.density(p), pmi=pmi.from_sheet(sh))
     return dict(sheet=sh, parts=[ps], assembly=None, shape=bar, design=_design(rep), kind="製品")
+
+
+# family tool key (verify/family_check.py) -> register source of its drawing
+FAMILY_TOOL_SOURCE = {"bend_die": "bend_die", "clamp": "bend_clamp_b2", "insert": "bend_insert_b2",
+                      "clamp_straight": "bend_clamp", "insert_straight": "bend_insert",
+                      "pressure_die": "bend_pressure_die", "wiper": "bend_wiper", "mandrel": "bend_mandrel",
+                      "swage_die": "swage_die", "swage_mandrel": "swage_mandrel"}
+
+
+# the ergonomic bar's own tools; the others are the AC-1301 family's
+ERGO_TOOL_SOURCE = {**FAMILY_TOOL_SOURCE, "clamp": "ergo_clamp_b2", "insert": "ergo_insert_b2",
+                    "pressure_die": "ergo_pressure_die", "mandrel": "ergo_mandrel", "swage_mandrel": "ergo_swage_mandrel",
+                    "bend_die_b3": "ergo_bend_die_b3", "clamp_b3": "ergo_clamp_b3", "insert_b3": "ergo_insert_b3"}
+
+
+def g_handlebar_family(it, ctx):
+    ergo = it["case"] == "ergo"
+    fam = make_handlebar_family.family(it["case"])
+    n = ctx["numbers"]
+    tools = {k: n.get(src, "") for k, src in (ERGO_TOOL_SOURCE if ergo else FAMILY_TOOL_SOURCE).items()}
+    sh = handlebar_family_drawing.family_sheet(fam, it["number"], n.get("ergo_handlebar" if ergo else "handlebar", ""), tools)
+    specs = make_handlebar_family.part_specs(fam)
+    shape = Compound([s_.shape for s_ in specs])
+    return dict(sheet=sh, parts=specs, assembly=f"{it['number']}_SIZES", shape=shape,
+                design=dict(pass_=bool(fam["pass_"]), failed=list(fam["failed"])), kind="製品")
 
 
 # bending / swaging tool parts: (key in tb.tool_parts, STEP name, note)
@@ -301,6 +325,9 @@ BEND_TOOLS = {
     "insert_straight": ("CLAMP_INSERT_STRAIGHT", "B1・B3 用。曲げ型のポケットにボルト締結 (協議)。"),
     "clamp": ("CLAMP_DIE_B2", "B2 用。溝は B1 の曲げ部に沿う (3Dデータによる)。"),
     "insert": ("CLAMP_INSERT_B2", "B2 用。溝は B1 の曲げ部に沿う (3Dデータによる)。"),
+    "bend_die_b3": ("BEND_DIE_B3", "B3 (下ハンドル) 用の扇形型。溝は管外径 + 片側 {c:g}、曲げ半径 R{R:g} (溝中心)。切欠きに B3 用インサートをボルト締結 (協議)。"),
+    "clamp_b3": ("CLAMP_DIE_B3", "B3 用。合わせ面と溝は B2 の曲げ部に沿う (3Dデータによる)。"),
+    "insert_b3": ("CLAMP_INSERT_B3", "B3 用。合わせ面と溝は B2 の曲げ部に沿う (3Dデータによる)。"),
     "pressure_die": ("PRESSURE_DIE", "全曲げ共用。曲げ型とのすきま {g:g}。"),
     "wiper": ("WIPER_DIE", "全曲げ共用。先端は曲げ型の溝に合わせて仕上げる (フェザーエッジ)。"),
     "mandrel": ("BALL_MANDREL", "ボール {n} 個、管内径とのすきま片側 {m:g}。リンクはメーカーと協議。"),
@@ -311,10 +338,11 @@ BEND_TOOLS = {
 
 def g_bend_tool(which):
     def g(it, ctx):
-        p, tp, bar, rep, tools, prep, parts = handlebar_case(it["case"])
+        p, tp, bar, rep, sets, prep, parts = handlebar_case(it["case"])
+        tools = sets["B3" if which.endswith("_b3") else "B2"]
         t = parts[which]
         en, note = BEND_TOOLS[which]
-        mr = tools["plan"][make_handlebar.SETUP]["mandrel"]
+        mr = max((b["mandrel"] for b in tools["plan"].values()), key=lambda m: m["balls"])
         note = note.format(c=tp.groove_clr, R=tools["arc"].R, g=tp.pd_gap, n=mr["balls"], m=tp.mandrel_clr)
         surface = "溝面" if not which.startswith("mandrel") and which != "swage_mandrel" else "外周面"
         info = dict(number=it["number"], title=it["title"], material=t["material"][0], finish=t["material"][1], up=1,
@@ -329,9 +357,38 @@ def g_bend_tool(which):
     return g
 
 
+def g_bend_assembly_b3(it, ctx):
+    """Set-up of the drop bend of a bar whose drop has its own die (AC-1303)."""
+    p, tp, bar, rep, sets, prep, parts = handlebar_case(it["case"])
+    tools, n = sets["B3"], ctx["numbers"]
+    keys = ["bend_die", "clamp", "insert", "pressure_die"]
+    mand = Compound([tools["mandrel_shank"], *tools["mandrel_balls"]])
+    dim = Compound([tools[k] for k in keys])
+    shape = Compound([tools[k] for k in keys] + [mand, tools["tube"]])
+    bb = dim.bounding_box()
+    st = tb.TOOL_STEEL[0].split(" (")[0]
+    bom = [("曲げ型 (B3)", n["ergo_bend_die_b3"], st, 1, ""), ("クランプ型 (B3)", n["ergo_clamp_b3"], st, 1, ""),
+           ("クランプインサート (B3)", n["ergo_insert_b3"], st, 1, ""), ("プレッシャー型", n["ergo_pressure_die"], st, 1, ""),
+           ("ボールマンドレル", n["ergo_mandrel"], st, 1, ""),
+           ("曲げ途中の管 (B1・B2 曲げ後)", it["product"], tb.BENDING_TEMPER.get(p.material, p.material), 1, "参考")]
+    mass = (sum(tools[k].volume for k in keys) + mand.volume) / 1000 * 7.8
+    b = tools["plan"][(1, "B3")]
+    info = dict(number=it["number"], title=it["title"], up=1, block=(bb.size.X, bb.size.Y, bb.size.Z), dim_shape=dim,
+                bom=bom, parts_count=6, mass_g=mass,
+                notes=[_product_note(it, ctx, "回転引き曲げ、右側 B3 (下ハンドル) の段取り。曲げ型軸 Z、接点 (0, -R, 0)。"),
+                       f"曲げ角 {b['angle']:g}°、オーバーベンド {b['springback']['overbend_deg']:g}° (O 材、試し曲げで補正)。",
+                       "B2 との間の直線が短いので、クランプは B2 の曲げ部をつかむ。ワイパー型は使わない (R/D 3 以上)。",
+                       f"B1・B2 は R{p.r_hood:g} の曲げ型 {n['bend_die']} とワイパー型 {n['bend_wiper']} を AC-1301 と共用。"
+                       f"B1 は直線クランプ {n['bend_clamp']}・{n['bend_insert']}、B2 は {n['ergo_clamp_b2']}・{n['ergo_insert_b2']}。",
+                       "左側は逆勝手 (両方向曲げ機) で同じ型を使う。"])
+    sh = tool.assembly_sheet(shape, info)
+    return dict(sheet=sh, parts=make_handlebar.setup_specs(p, tools, it["number"], "B3"),
+                assembly=f"{it['number']}_BENDING_SETUP_B3", shape=shape, design=_design(prep), kind="型組立")
+
+
 def g_bend_assembly(it, ctx):
-    p, tp, bar, rep, tools, prep, parts = handlebar_case(it["case"])
-    n = ctx["numbers"]
+    p, tp, bar, rep, sets, prep, parts = handlebar_case(it["case"])
+    tools, n = sets["B2"], ctx["numbers"]
     keys = ["bend_die", "clamp", "insert", "pressure_die", "wiper"]
     mand = Compound([tools["mandrel_shank"], *tools["mandrel_balls"]])
     shape = Compound([tools[k] for k in keys] + [mand, tools["tube"]])
@@ -363,12 +420,17 @@ SOURCES = {
     "diecast_moving": g_diecast_die("moving"), "diecast_cover": g_diecast_die("cover"), "diecast_assembly": g_diecast_assembly,
     "mould_fixed": g_mould_part("fixed"), "mould_moving": g_mould_part("moving"), "mould_slide": g_mould_part("slide"),
     "mould_assembly": g_mould_assembly,
-    "handlebar": g_handlebar, "bend_assembly": g_bend_assembly, "bend_die": g_bend_tool("bend_die"),
+    "handlebar": g_handlebar, "handlebar_family": g_handlebar_family, "bend_assembly": g_bend_assembly, "bend_die": g_bend_tool("bend_die"),
     "bend_clamp": g_bend_tool("clamp_straight"), "bend_insert": g_bend_tool("insert_straight"),
     "bend_clamp_b2": g_bend_tool("clamp"), "bend_insert_b2": g_bend_tool("insert"),
     "bend_pressure_die": g_bend_tool("pressure_die"), "bend_wiper": g_bend_tool("wiper"),
     "bend_mandrel": g_bend_tool("mandrel"), "swage_die": g_bend_tool("swage_die"),
     "swage_mandrel": g_bend_tool("swage_mandrel"),
+    "ergo_handlebar": g_handlebar, "ergo_family": g_handlebar_family, "ergo_assembly_b3": g_bend_assembly_b3,
+    "ergo_bend_die_b3": g_bend_tool("bend_die_b3"), "ergo_clamp_b3": g_bend_tool("clamp_b3"),
+    "ergo_insert_b3": g_bend_tool("insert_b3"), "ergo_clamp_b2": g_bend_tool("clamp"), "ergo_insert_b2": g_bend_tool("insert"),
+    "ergo_pressure_die": g_bend_tool("pressure_die"), "ergo_mandrel": g_bend_tool("mandrel"),
+    "ergo_swage_mandrel": g_bend_tool("swage_mandrel"),
 }
 
 
@@ -496,7 +558,35 @@ def _manifest(out=OUT):
     return {d["number"]: d for d in json.load(open(p, encoding="utf-8"))["drawings"]}
 
 
-def approve(numbers, by, out=OUT):
+HOLDS = os.path.join(ROOT, "release", "holds.json")
+
+
+def holds(path=None):
+    """{number: hold} of the drawings on manufacturing / use hold (release/holds.json,
+    resolved from the repository root). Fails closed: a missing or malformed ledger raises
+    ValueError instead of reading as "nothing on hold"; {"holds": {}} is the empty ledger."""
+    path = path or HOLDS
+    if not os.path.isfile(path):
+        raise ValueError(f"hold ledger not found: {path}")
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as e:
+        raise ValueError(f"hold ledger unreadable: {path}: {e}") from e
+    h = data.get("holds") if isinstance(data, dict) else None
+    if not isinstance(h, dict) or not all(isinstance(v, dict) and v.get("reason") and v.get("conditions")
+                                          for v in h.values()):
+        raise ValueError(f"hold ledger malformed (need {{'holds': {{number: {{reason, conditions}}}}}}): {path}")
+    return h
+
+
+def approve(numbers, by, out=OUT, holds_path=None):
+    try:
+        held = holds(holds_path)               # before anything else: no ledger, no approval
+    except ValueError as e:
+        sys.exit(f"承認しない: {e}")
+    if any(n in held for n in numbers):
+        bad = [n for n in numbers if n in held]
+        sys.exit(f"{bad}: 製造・使用保留中 (release/holds.json)。解除条件を満たして保留を外すまで承認しない")
     man = _manifest(out)
     hist = rl.History(HISTORY)
     for n in numbers:
@@ -535,4 +625,10 @@ if __name__ == "__main__":
         res = build(a.only, a.write_history)
         bad = [r["number"] for r in res if not r["pass_"]]
         print(f"{len(res)} drawings, {len(res) - len(bad)} pass" + (f", FAIL: {bad}" if bad else ""))
+        try:
+            for n, h in holds().items():
+                print(f"HOLD {n} (since {h.get('since', '?')}): {h['reason']}")
+        except ValueError as e:                   # fail closed: an unknown hold state is not "no holds"
+            print(f"HOLD LEDGER ERROR: {e}")
+            sys.exit(1)
         sys.exit(1 if bad else 0)

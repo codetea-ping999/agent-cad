@@ -26,13 +26,14 @@ def _stacked(name, shape, h, bom, kind_seat, d_seat, color, kind_top=None, d_top
     return c
 
 
-def build(k):
+def build(k, plug_d=24.2):
     hs = k.std.headset
     steel, black = (0.55, 0.57, 0.6), (0.1, 0.1, 0.11)
     out = []
     # lower: crown race (1.5") then the 52 mm bearing, its outer race in the head-tube seat
-    out.append(_stacked("crown_race", _ring(hs.lower_bearing_id / 2 + 2, hs.steerer_lower_d / 2, hs.lower_stack),
-                        hs.lower_stack, Bom("", "クラウンレース 1.5\"", False, "SUS", standard="IS52/40"),
+    out.append(_stacked("crown_race", _ring(hs.lower_bearing_id / 2 + 2, hs.steerer_lower_d / 2, hs.lower_stack)
+                        + _ring(hs.lower_bearing_id / 2, hs.steerer_lower_d / 2, hs.lower_stack + 4.5),
+                        hs.lower_stack, Bom("", "クラウンレース 1.5\"", False, "SUS", standard="IS52/40", density_g_cm3=7.8),
                         "IS52_seat", hs.lower_bearing_od, steel))
     out.append(_stacked("lower_bearing", _ring(hs.lower_bearing_od / 2, hs.lower_bearing_id / 2, hs.lower_bearing_h, 2.5),
                         hs.lower_bearing_h, Bom("", "下ベアリング 52x40x7 45x45°", False, "SUJ2",
@@ -44,19 +45,22 @@ def build(k):
                         "IS42_seat", hs.upper_bearing_od, steel, "IS42_top", hs.upper_bearing_od))
     # top cover + compression ring, as one purchased part above the upper bearing
     cov_h = hs.top_cover_h
-    cover = _ring(25.0, hs.steerer_upper_d / 2 + 0.1, cov_h, 4.0)
+    cover = _ring(25.0, hs.steerer_upper_d / 2, cov_h, 4.0)
+    ring = _ring(hs.upper_bearing_id / 2, hs.steerer_upper_d / 2, 6.0)          # centres the steerer in the bearing
+    cover = cover + Pos(0, 0, -6) * ring
     out.append(_stacked("top_cover", cover, cov_h, Bom("", "トップカバー＋コンプレッションリング", False, "A6061",
                                                       standard="IS42/28.6", density_g_cm3=2.7),
                         "IS42_top", hs.upper_bearing_od, black, "spacer_28.6", hs.steerer_upper_d))
     sp = k.g.spacer_stack
     if sp > 0:
-        out.append(_stacked("spacer", _ring(17.5, hs.steerer_upper_d / 2 + 0.1, sp), sp,
+        out.append(_stacked("spacer", _ring(17.5, hs.steerer_upper_d / 2, sp), sp,
                             Bom("AC-2301", f"ヘッドスペーサー {sp:g} mm", True, "A6061-T6", "旋削＋アルマイト",
                                 density_g_cm3=2.7),
                             "spacer_28.6", hs.steerer_upper_d, black))
-    # top cap with M6 bolt (on top of the stem); expander/star nut inside the steerer is omitted
-    cap = _ring(17.0, 3.2, 5.0, 2.0) + Pos(0, 0, 5) * Cylinder(5.0, 3.5, align=C3)
-    out.append(_stacked("top_cap", cap, 8.5, Bom("", "トップキャップ＋M6ボルト", False, "A6061",
+    # top cap with M6 bolt on top of the stem, with its expander plug inside the steerer
+    cap = _ring(17.0, 3.2, 5.0, 2.0) + Pos(0, 0, 5) * Cylinder(5.0, 3.5, align=C3) + Pos(0, 0, -30) * Cylinder(3.0, 36, align=C3)
+    cap = cap + Pos(0, 0, -45) * Cylinder(plug_d / 2, 36, align=C3)          # expander, clamped to the steerer bore
+    out.append(_stacked("top_cap", cap, 8.5, Bom("", "トップキャップ＋M6ボルト＋エキスパンダー", False, "A6061",
                                                  standard="1-1/8\"", density_g_cm3=2.7),
                         "steerer_cap", hs.steerer_upper_d, black))
     return out

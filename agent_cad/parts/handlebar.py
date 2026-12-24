@@ -20,7 +20,7 @@ Axes as the stem: X forward, Y to the rider's right, Z up; the bar axis is Y thr
 the origin (the stem's bar-clamp centre). width, reach and drop are what the rider
 buys; L0, L1 and L2 are solved so the centreline meets them:
 
-    width  centre-to-centre of the tube at the drop ends
+    width  centre-to-centre of the tube at the drop ends (or at the hoods: width_at)
     reach  clamp axis to the most forward point of the centreline
     drop   tops centreline to the drop-end centreline (vertical)
 
@@ -31,7 +31,7 @@ import math
 from dataclasses import dataclass, asdict, replace
 import numpy as np
 from build123d import (Plane, Circle, Axis, Rot, Line, ThreePointArc, Spline, Wire, make_face, revolve, extrude,
-                       Vector)
+                       Vector, Pos, Box, mirror)
 from ..materials import MATERIALS
 
 __all__ = ["HandlebarParams", "build", "solve", "path", "density", "asdict", "GEOMETRY_REV", "mass_g"]
@@ -49,7 +49,7 @@ class HandlebarParams:
     reach: float = 80.0
     drop: float = 125.0
     flare_deg: float = 0.0        # drops tilted outward in front view (B2/B3 bend plane)
-    sweep_deg: float = 0.0        # tops swept back: B1 = 90 + sweep
+    sweep_deg: float = 0.0        # hoods toed in (seen from the hoods, tops swept back): B1 = 90 + sweep
     # interface
     clamp_d: float = 31.8         # stem bar clamp (ISO 4210-5: 31.8 / 26.0 / 35.0)
     clamp_zone_w: float = 110.0   # full-diameter zone, symmetric; stem + clip-on / light mounts
@@ -70,7 +70,9 @@ class HandlebarParams:
     r_drop: float = 40.0          # B3
     hood_bend_deg: float = 90.0   # a2; B3 = 180 - a2 so the drop ends run horizontally back
     drop_len: float = 85.0        # L3
+    drop_end_deg: float = 0.0     # drop ends fall toward the rear by this much (B3 = 180 - a2 - this)
     material: str = "A7075-T6"
+    width_at: str = "ends"        # where width is measured: "ends" (drop ends) | "hoods" (start of B2)
     density_g_cm3: float = 0.0    # 0 -> from the material table
     mass_target_g: float = 285.0
 
@@ -80,6 +82,8 @@ def density(p):
 
 
 # ------------------------------------------------------------------ the bend table and the centreline
+
+SNAP = 2e-3                    # a straight shorter than this is no straight (no sliver faces)
 
 @dataclass(frozen=True)
 class Seg:
@@ -111,7 +115,7 @@ class Seg:
 
 
 def bend_angles(p):
-    return 90.0 + p.sweep_deg, p.hood_bend_deg, 180.0 - p.hood_bend_deg
+    return 90.0 + p.sweep_deg, p.hood_bend_deg, 180.0 - p.hood_bend_deg - p.drop_end_deg
 
 
 def _half(p, L, side=1):
@@ -125,7 +129,7 @@ def _half(p, L, side=1):
 
     def line(L_, name):
         nonlocal P
-        if L_ > 1e-9:
+        if abs(L_) > 1e-6:                      # negative while solve() iterates; checks() rejects it
             segs.append(Seg("line", tuple(P), tuple(t), L_, name=name))
             P = P + L_ * t
 
@@ -157,7 +161,8 @@ def _measures(p, L):
     segs = _half(p, L, 1)
     pts = np.array([s.point(u)[0] for s in segs for u in np.linspace(0, s.length, 41)])
     end = np.array(segs[-1].end()[0])
-    return np.array([2 * end[1], pts[:, 0].max(), -end[2]])
+    at = end if p.width_at == "ends" else np.array(next(s for s in segs if s.name == "B2").p0)
+    return np.array([2 * at[1], pts[:, 0].max(), -end[2]])
 
 
 @dataclass(frozen=True)
@@ -182,7 +187,21 @@ def solve(p):
             d = np.zeros(3); d[k] = 1e-4
             J[:, k] = (_measures(p, (*(L + d), p.drop_len)) - _measures(p, (*L, p.drop_len))) / 1e-4
         L = L - np.linalg.solve(J, f)
+    if L[1:].min() < -SNAP:
+        raise ValueError(f"reach {p.reach:g} / drop {p.drop:g} too short for the bend radii: L1 {L[1]:.2f}, L2 {L[2]:.2f}")
+    L = np.where(np.abs(L) < SNAP, 0.0, L)
     return Solution(float(L[0]), float(L[1]), float(L[2]), float(p.drop_len))
+
+
+def min_reach(p):
+    """Shortest reach the shoulder and hood bends allow (hood straight L1 = 0)."""
+    L2 = p.drop - p.r_hood - p.r_drop
+    for _ in range(20):
+        m = _measures(p, (p.width / 2, 0.0, L2, p.drop_len))
+        if abs(m[2] - p.drop) < 1e-9:
+            break
+        L2 -= (m[2] - p.drop) / math.cos(math.radians(p.flare_deg))
+    return float(m[1])
 
 
 def path(p, side=1, sol=None):
@@ -329,15 +348,40 @@ def tops_solid(p, L0):
     return Rot(-90, 0, 0) * sol
 
 
+def _mirrored(s):
+    m = lambda v: (v[0], -v[1], v[2])
+    return replace(s, p0=m(s.p0), t0=m(s.t0), n0=m(s.n0))
+
+
+def join_halves(p, L0, tails):
+    """Tops fused with the segments beyond them, tails = {side: [Seg]}. Fused in sequence; where
+    OCCT drops material doing that (it does for some toed-in bars), each half on its own with its
+    half of the tops, the left one as the mirror image of a right one, then the two together. The
+    volume of the pieces tells."""
+    ro, ri = p.grip_d / 2, p.grip_d / 2 - p.wall_grip
+    tops = tops_solid(p, L0)
+    pieces = {side: [_seg_solid(s, ro, ri) for s in tails[side]] for side in (1, -1)}
+    want = tops.volume + sum(q.volume for side in pieces for q in pieces[side])
+    good = lambda q: q.is_valid and len(q.solids()) == 1 and abs(q.volume - want) < 2e-3 * want
+    part = tops
+    for side in (1, -1):
+        for q in pieces[side]:
+            part = part + q
+    if good(part):
+        return part
+    right = tops & Pos(0, 2000, 0) * Box(4000, 4000, 4000)
+    halves = [right.fuse(pieces[1][0].fuse(*pieces[1][1:]))]
+    q = [_seg_solid(_mirrored(s), ro, ri) for s in tails[-1]]
+    halves.append(mirror(right.fuse(q[0].fuse(*q[1:])), about=Plane.XZ))
+    part = halves[0].fuse(halves[1])
+    if not good(part):
+        raise ValueError("the bar's segments do not fuse into one solid")
+    return part
+
+
 def build(p: HandlebarParams):
     sol = solve(p)
-    Rg = p.grip_d / 2
-    ri = Rg - p.wall_grip
-    part = tops_solid(p, sol.L0)
-    for side in (1, -1):
-        for s in path(p, side, sol)[1:]:
-            part = part + _seg_solid(s, Rg, ri)
-    return part.clean()
+    return join_halves(p, sol.L0, {side: path(p, side, sol)[1:] for side in (1, -1)}).clean()
 
 
 def mass_g(p, shape):
