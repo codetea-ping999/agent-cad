@@ -72,6 +72,11 @@ def fingerprint(sheet, shape):
         roughness_general=m.get("roughness_general"), finish=m.get("finish"),
         tables=[m.get("hole_table"), m.get("bom")],
         shape=shape_props(shape), faces=geometry_signature(shape))
+    # tabulated drawings: their tables are content too (only when present, so the
+    # fingerprints of the other drawings stay as they were)
+    extra = {k: m[k] for k in ("size_table", "cnc_table", "tool_table") if m.get(k)}
+    if extra:
+        content["tables_extra"] = extra
     s = json.dumps(content, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(s.encode()).hexdigest()[:16]
 
