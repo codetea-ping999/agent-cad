@@ -108,6 +108,20 @@ python -m pytest -q tests   # 正常ファイルの合格と、面欠落・検�
 - 材料特性は便覧の代表値。量産前にJIS H 4140の規格最小値かミルシートの値に置き換える
 - メッシュ寸法 h=2 mm（既定）と h=4 mm で前方曲げ応力の差は約4%（103 / 108 MPa）
 
+### DFM クロスチェック（第2の意見）
+
+agent-cad 自身の工程チェック（`stem_verify`・`molding_check`・`diecast_check` など）とは別の規則集で、同じ B-rep を製造性チェックする。規則エンジンは [text-to-cad](https://github.com/earthtojake/text-to-cad) の `cad` パッケージ（MIT、OSS）で、Protolabs / Hubs・Xometry・Fictiv の設計ガイドに基づき、指摘ごとに面・稜線の参照、測定値、限界値、出典を返す。
+
+```bash
+pip install -r requirements-dfm.txt     # 任意依存（cad==0.11.30 に固定）
+python -m scripts.dfm_crosscheck        # -> out/dfm/<部品>.json, summary.json, dfm_crosscheck.md
+```
+
+- 対象：ステム本体・フェイスプレート（5軸切削、工具 φ3/6/10 を仮定）、射出成形ハウジング（型開き −Y）、ダイカストブラケット素材（射出成形ルールで代用。HPDC専用ルールは無い）
+- 判定は `ok` / `failed` / `not_checked`。`not_checked` は合格ではない（終了コード 2）。`--strict` で `failed` も終了コード 1
+- 規則は一般的な設計ガイドの値で、JIS や特定工場の基準ではない。error は「そのままでは作れない」、warning は推奨値からの逸脱として、部品ごとに採否を判断する
+- `tests/test_dfm_crosscheck.py` は意図的に入れた欠陥（R0 のポケット隅）を検出できることを確認する
+
 ## 鍛造品と鍛造型
 
 ステムはアルミ熱間型鍛造 + 機械加工を想定し、`make_forging` が鍛造品（バリ抜き後・バリ付き）、上型・下型、型組立を STEP で出力する。
