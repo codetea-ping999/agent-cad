@@ -26,6 +26,7 @@
 - `agent_cad/fea/convergence.py`, `agent_cad/verify/mesh_study.py` メッシュ品質とメッシュ収束（Richardson 外挿・GCI）
 - `agent_cad/report.py` A4 計算書 PDF（締結計算書・メッシュ収束解析報告書）
 - `agent_cad/render.py` 簡易レンダリング（matplotlib）
+- `agent_cad/bike/` 自転車1台分（骨格・ポート結合・BOM・干渉/クリアランス検査）。詳細は [docs/bike.md](docs/bike.md)
 - `scripts/` 生成スクリプト（出力は `out/`）
 
 ## 使い方
@@ -38,6 +39,7 @@ python -m scripts.make_forging       # 鍛造品・鍛造型の STEP / レポー
 python -m scripts.make_diecast       # ダイカスト品・ダイカスト型
 python -m scripts.make_molding       # 樹脂ハウジング・射出成形金型・図面
 python -m scripts.make_handlebar     # ドロップハンドル・スエージ/曲げ型・図面
+python -m scripts.make_bike          # ロードバイク1台分の組立STEP・BOM・検査・画像を out/bike/ に出力
 python -m scripts.fastener_report    # 締結計算書（PDF/JSON）を out/fastener/ に出力
 python -m scripts.mesh_study         # メッシュ収束解析（約30分）を out/mesh/ に出力
 python -m scripts.verify_stem --set length=120 --set material=A7075-T6 --json out/v.json
