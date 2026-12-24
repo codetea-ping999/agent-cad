@@ -12,9 +12,9 @@ Per position:
     hands-free (the classical assumption): the arms' stiffness and damping on the bar
     are not modelled.
 
-Standing (dancing) is NOT a solved posture: the upper body and thighs are moved as a block
-from the seated pose by an assumed hip shift (STAND_SHIFT). Values for standing are
-estimates and say so in the output.
+Standing (dancing): pose solved by agent_cad.bike.dancing (hips off the saddle from leg
+extension and fore-aft balance), the bike's rocking through a revolution, and the frame's
+lateral flex at the bottom bracket by solid FEA (--no-fea to skip, ~3 min, ~8 GB).
 
 Usage: python scripts/ride_behavior.py --out out/ride
 """
@@ -40,9 +40,6 @@ from agent_cad.bike import posture, loads
 G = 9.81
 MU = 0.8                         # dry asphalt, road tyre (assumed, as loads.braking)
 SADDLE_SHIFT = 30.0              # mm the sit point moves along the saddle for "front" / "back"
-# hip-centre shift from the seated pose when standing, mm (X forward, Z up). ASSUMED: hips
-# over / just ahead of the BB and ~120 mm higher (tops); lower and further forward on the drops.
-STAND_SHIFT = {"tops": (230.0, 120.0), "drops": (260.0, 80.0)}
 
 FRONT_FRAME = ("fork", "crown_race", "lower_bearing", "upper_bearing", "spacer", "top_cap", "top_cover",
                "stem_body", "stem_faceplate", "handlebar", "bar_tape_left", "bar_tape_right", "bar_plug_left",
@@ -234,7 +231,7 @@ def to_whipple(items_by_group, k, A):
     return out, zg, xr
 
 
-def analyse(A, r, pose, label, shift=None, skel=None):
+def analyse(A, r, pose, label, shift=None, skel=None, hands_override=None):
     k = A.skeleton
     bike = skel
     rider = rider_items(segments(pose, r, shift))
@@ -261,7 +258,7 @@ def analyse(A, r, pose, label, shift=None, skel=None):
     lift = (xf - cT[0]) / h                                     # front brake, rear unloads
     rear_only = MU * (xf - cT[0]) / (L + MU * h)                # rear brake alone, skid limit
     front_only = min(lift, MU * (cT[0] - k.rear_axle.X / 1000.0) / (L - MU * h))
-    hl = loads.hand_load(pose, r) if shift is None else None
+    hl = loads.hand_load(pose, r) if shift is None and hands_override is None else hands_override
     st = stability(par)
     rider_m, rider_c, _ = combine(rider)
     return {"label": label, "total_kg": round(mT, 1),
@@ -274,21 +271,7 @@ def analyse(A, r, pose, label, shift=None, skel=None):
             "front_brake_lift_g": round(lift, 2), "front_brake_limit_g": round(front_only, 2),
             "front_limited_by": "pitch-over" if lift < MU else "tyre grip",
             "rear_brake_skid_g": round(rear_only, 2),
-            "whipple": st, "estimate": shift is not None}
-
-
-def standing_hands(pose, r, shift, A):
-    """Standing: weight shared between the down pedal and the hands. Static moment balance of
-    the whole rider about the down-pedal (3 o'clock) in the sagittal plane; no saddle."""
-    segs = segments(pose, r, shift)
-    m = sum(s[1] for s in segs)
-    x = sum(s[1] * s[2][0] for s in segs) / m * 1000
-    J = pose.joints
-    xg = (J["grip_right"].X + J["grip_left"].X) / 2
-    xp = A.skeleton.std.drive.crank_l          # down pedal at 3 o'clock (BB at x=0)
-    f = (x - xp) / (xg - xp)
-    return {"rider_cg_x_mm": round(x), "pedal_x_mm": round(xp), "grip_x_mm": round(xg),
-            "hands_pct_bw": round(100 * f, 1), "pedal_pct_bw": round(100 * (1 - f), 1)}
+            "whipple": st, "estimate": shift is not None, "sit_point_mm": None}
 
 
 def main(argv=None):
@@ -296,6 +279,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="out/ride")
     ap.add_argument("--rider", default="male:50")
+    ap.add_argument("--knee-stand", type=float, default=20.0, help="smallest knee flexion standing (assumed)")
+    ap.add_argument("--lean", type=float, default=10.0, help="bike lean for the FEA pedal force (deg)")
+    ap.add_argument("--h-frame", type=float, default=6.5)
+    ap.add_argument("--no-fea", action="store_true")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
     wv, cs = benchmark_check()
@@ -331,19 +318,48 @@ def main(argv=None):
         posture.contact = orig
         lab = f"シッティング {'前乗り' if dx > 0 else '後ろ乗り'}（ブラケット、座る位置 {dx:+.0f} mm）"
         res["positions"][tag] = analyse(A, r, p, lab, skel=skel)
-    for hands, sh in STAND_SHIFT.items():
-        p = poses[hands]
-        lab = f"ダンシング {'上ハンドル' if hands == 'tops' else '下ハンドル'}（推定）"
-        d = analyse(A, r, p, lab, shift=sh, skel=skel)
-        d.update(standing_hands(p, r, sh, A))
-        d["assumed_hip_shift_mm"] = sh
+    # standing (dancing): solved pose (agent_cad.bike.dancing), rocking through a revolution
+    from agent_cad.bike import dancing
+    stand = {}
+    for hands in ("tops", "drops"):
+        p = dancing.solve(A, r, t, hands, knee_min=a.knee_stand)
+        cyc = dancing.cycle(A, r, t, p, hands)
+        lab = f"ダンシング {'上ハンドル' if hands == 'tops' else '下ハンドル'}"
+        hb = {"hands_pct_bw": round(sum(q["hands_pct_bw"] for q in cyc["rows"]) / len(cyc["rows"]), 1), "hands_N": None}
+        d = analyse(A, r, p, lab, skel=skel, hands_override=hb)
+        d["pose"] = {k_: round(v, 1) for k_, v in p.angles.items() if isinstance(v, float)}
+        d["cycle"] = cyc
         res["positions"][f"stand_{hands}"] = d
+        stand[hands] = (p, cyc)
+    if not a.no_fea:
+        from dataclasses import replace
+        from agent_cad.bike.geometry import solve as geo_solve
+        from agent_cad.bike import frame as frame_mod
+        c = cfg
+        kk = geo_solve(replace(c.geometry, stem_length=c.stem.length, stem_angle=c.stem.angle_deg), c.std)
+        shape = frame_mod.build(kk, c.frame).shape
+        pk = {h: max(cy["rows"], key=lambda q: q["right_pedal_N"]) for h, (_, cy) in stand.items()}
+        F_climb = max(q["right_pedal_N"] for q in pk.values())
+        cases = {"iso_check_1100N_45deg": (1100.0, 45.0, 1, 7.5),
+                 "climb_drive": (F_climb, 0.0, 1, a.lean), "climb_left": (F_climb, 0.0, -1, a.lean),
+                 "sprint_drive": (dancing.SPRINT_PEDAL_N, 0.0, 1, a.lean),
+                 "sprint_left": (dancing.SPRINT_PEDAL_N, 0.0, -1, a.lean),
+                 "seated_drive": (0.6 * r.mass_kg * G, 0.0, 1, 0.0)}
+        res["bb_flex"] = dancing.bb_flex(kk, shape, cases, h=a.h_frame)
+        res["bb_flex"]["_note"] = ("ISO 4210-6 4.3 fixture; crank and spindle rigid; climb = peak pedal force of the "
+                                   "solved standing pose at 3 o'clock; seated = 60 % of body weight (assumed); "
+                                   f"lean {a.lean} deg tilts the force inward")
     json.dump(res, open(f"{a.out}/ride_behavior.json", "w"), ensure_ascii=False, indent=1)
     for nm, d in res["positions"].items():
         w_ = d["whipple"]
+        if "pose" in d:
+            print(nm, d["pose"], {k_: v for k_, v in d["cycle"].items() if k_ != "rows"}, file=sys.stderr)
         print(f"{nm:13s} F/R {d['front_pct']:5.1f}/{d['rear_pct']:5.1f}  h {d['cg_height_mm']:5d}  hands {d['hands_pct_bw']}"
               f"  lift {d['front_brake_lift_g']}  rear {d['rear_brake_skid_g']}  weave {w_['weave_kmh']} capsize {w_['capsize_kmh']}"
               f"  30: {w_['at'][30]}", file=sys.stderr)
+    if "bb_flex" in res:
+        for nm, v in res["bb_flex"].items():
+            print(nm, v, file=sys.stderr)
     return 0
 
 
