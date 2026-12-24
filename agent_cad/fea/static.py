@@ -43,8 +43,11 @@ def mesh_shape(shape, h, curvature=12):
 
 
 def solve(mesh, material, fixed, loads):
-    """fixed(xyz) -> bool mask over facet centres (3, n); loads: [(selector, force_vec_N)].
-    Each force is spread as a uniform traction over its selected facets."""
+    """fixed(xyz) -> bool mask over facet centres (3, n); loads: [(selector, force_vec_N)]
+    or [(selector, force_vec_N, moment_Nmm, about_xyz)]. A force alone is spread as a
+    uniform traction over its selected facets; with a moment (zero included), the traction
+    is t = F / A + W x (x - c) so that its resultant is F and its moment about `about` is
+    exactly M, also when the loaded facets are off-centre from `about`."""
     return solve_cases(mesh, material, fixed, {"_": loads})["_"]
 
 
@@ -61,7 +64,7 @@ def solve_cases(mesh, material, fixed, cases, solver="direct", fields=False):
     xq = ib.mapping.F(ib.X)
     out = {}
     for name, loads in cases.items():
-        u = lin(sum(rhs(sel, F) for sel, F in loads))
+        u = lin(sum(rhs(*ld) for ld in loads))
         eps = sym_grad(ib.interpolate(u))
         tr = eps[0, 0] + eps[1, 1] + eps[2, 2]
         s = 2 * mu * eps + lam * np.einsum("ij,...->ij...", np.eye(3), tr)
@@ -70,7 +73,7 @@ def solve_cases(mesh, material, fixed, cases, solver="direct", fields=False):
         vm_el = vm.max(axis=1)
         i = int(np.argmax(vm_el)); q = int(np.argmax(vm[i]))
         umag = np.sqrt(sum(u[ib.nodal_dofs[k]] ** 2 for k in range(3)))
-        total = tuple(round(float(sum(np.asarray(F)[k] for _, F in loads)), 1) for k in range(3))
+        total = tuple(round(float(sum(np.asarray(ld[1])[k] for ld in loads)), 1) for k in range(3))
         r = FeaResult(total, int(mesh.t.shape[1]), round(float(vm_el.max()), 1),
                       round(float(np.percentile(vm_el, 99.9)), 1),
                       tuple(round(float(c), 1) for c in xq[:, i, q]), round(float(umag.max()), 4))
@@ -94,17 +97,33 @@ def _assemble(mesh, material, fixed):
     if len(fix) == 0:
         raise ValueError("no facets selected for the fixed support")
 
-    def rhs(sel, F):
+    def rhs(sel, F, M=None, about=None):
         lf = bf[sel(fc)]
         if len(lf) == 0:
             raise ValueError("no facets selected for a load")
-        area = asm(Functional(lambda w: 1.0 + 0 * w.x[0]), FacetBasis(mesh, ElementTetP1(), facets=lf))
-        t = np.asarray(F, float) / area
+        sb = FacetBasis(mesh, ElementTetP1(), facets=lf)
+        area = asm(Functional(lambda w: 1.0 + 0 * w.x[0]), sb)
+        F = np.asarray(F, float)
+        t = F / area
+        if M is None:                      # force only: uniform traction (its moment is wherever it falls)
+            @LinearForm
+            def trac(v, w):
+                return v[0] * t[0] + v[1] * t[1] + v[2] * t[2]
+            return asm(trac, FacetBasis(mesh, e, facets=lf))
+        # linear traction field: resultant F, moment M about `about` (the uniform part's
+        # moment about the about point is c x F, c the facet centroid relative to it)
+        q = np.asarray(about, float)
+        cen = np.array([asm(Functional(lambda w, i=i: w.x[i] - q[i]), sb) for i in range(3)]) / area
+        S = np.array([[asm(Functional(lambda w, i=i, j=j: (w.x[i] - q[i] - cen[i]) * (w.x[j] - q[j] - cen[j])), sb)
+                       for j in range(3)] for i in range(3)])
+        W = np.linalg.lstsq(np.trace(S) * np.eye(3) - S, np.asarray(M, float) - np.cross(cen, F), rcond=None)[0]
 
         @LinearForm
-        def trac(v, w):
-            return v[0] * t[0] + v[1] * t[1] + v[2] * t[2]
-        return asm(trac, FacetBasis(mesh, e, facets=lf))
+        def trac_m(v, w):
+            r = [w.x[i] - q[i] - cen[i] for i in range(3)]
+            tr = [t[i] + (W[(i + 1) % 3] * r[(i + 2) % 3] - W[(i + 2) % 3] * r[(i + 1) % 3]) for i in range(3)]
+            return v[0] * tr[0] + v[1] * tr[1] + v[2] * tr[2]
+        return asm(trac_m, FacetBasis(mesh, e, facets=lf))
     return ib, K, ib.get_dofs(fix).all(), rhs
 
 
@@ -154,4 +173,4 @@ def linear_solver(ib, K, D, kind="direct", tol=1e-9):
 def displacement(mesh, material, fixed, loads):
     """Displacement field of the linear static problem of solve(): (basis, u)."""
     ib, K, D, rhs = _assemble(mesh, material, fixed)
-    return ib, linear_solver(ib, K, D)(sum(rhs(sel, F) for sel, F in loads))
+    return ib, linear_solver(ib, K, D)(sum(rhs(*ld) for ld in loads))

@@ -1,5 +1,6 @@
 """Drawings: dimensions read from the model match the design intent, layout is
 clean, and the outputs open."""
+import dataclasses
 import pytest
 import ezdxf
 from agent_cad.parts import stem, stem_drawing
@@ -7,7 +8,16 @@ from agent_cad.drawing.check import check_sheet
 from agent_cad.drawing.render import to_pdf, to_dxf
 from agent_cad.standards import jis
 
-CASES = [stem.StemParams(), stem.StemParams(length=110, angle_deg=-17, material="A7075-T6", mass_target_g=165)]
+CASES = [stem.StemParams(), stem.StemParams(length=110, angle_deg=-17, material="A7075-T6", body_w=22.0, body_h=24.0,
+                                          body_w_end=22.0, body_h_end=24.0)]
+
+
+@pytest.fixture(autouse=True)
+def _fresh_reference_models():
+    """Tests that monkeypatch stem.build() helpers must not leave their models in the
+    drawing's reference cache (keyed by parameters only) for later tests."""
+    yield
+    stem_drawing._REF.clear()
 
 
 @pytest.fixture(scope="module", params=range(len(CASES)))
@@ -145,9 +155,11 @@ def test_body_sections_follow_the_loft():
     b, f = stem.build(p)
     dims = {d["name"] for d in stem_drawing.body_sheet(p, b).meta["dims"]}
     assert {"section_D_w", "section_D_h", "section_E_w", "section_E_h"} <= dims
-    b2, _ = stem.build(stem.StemParams(body_w=23.0))
+    b2, _ = stem.build(dataclasses.replace(p, body_w=p.body_w - 2.0))
     bad = {c["check"] for c in failed(check_sheet(stem_drawing.body_sheet(p, b2)))}
-    assert "dim.section_D_w" in bad
+    # a 2 mm narrower start section: the E section is off, and D is either off or (with the
+    # untapered 25x27 section, where the cut meets the junction fillet) not a single face
+    assert "dim.section_E_w" in bad and bad & {"dim.section_D_w", "feature.section_D"}, bad
 
 
 def test_projection_symbol_is_third_angle():
@@ -696,8 +708,13 @@ def test_wide_slot_is_recognised_and_bores_and_taps_are_clear_over_their_full_se
 GEOMETRY_FINGERPRINT = {1: (38091.9, 7422.8), 2: (38188.3, 7422.8), 3: (39181.9, 8036.7)}
 
 
+# pinned to the pre-2026-12 section so the fingerprint tracks stem.build(), not the defaults
+LEGACY_SECTION = dict(bar_wall=3.0, body_w=21.0, body_h=24.0, body_w_end=20.5, body_h_end=22.0, junction_r=3.0,
+                      light_d=16.5, mass_target_g=145.0)
+
+
 def test_document_number_follows_the_geometry_revision(monkeypatch):
-    p = stem.StemParams()
+    p = stem.StemParams(**LEGACY_SECTION)
     b, f = stem.build(p)
     assert GEOMETRY_FINGERPRINT[stem.GEOMETRY_REV] == (round(b.volume, 1), round(f.volume, 1))
     before = stem_drawing.doc_no(p)

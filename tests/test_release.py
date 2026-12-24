@@ -167,3 +167,63 @@ def test_forging_drawings_use_the_modeled_hot_die_dimensions(monkeypatch):
         dimensions = [c for c in checks if c["check"].startswith("dim.")]
         assert len(dimensions) == 3
         assert all(c["pass"] for c in dimensions), dimensions
+
+
+
+def _fake_release(monkeypatch, tmp_path):
+    """approve() against a temporary history and a manifest where every gate passed."""
+    import json, shutil
+    from scripts import release as rel
+    reg = {it["number"] for it in json.load(open(rel.REGISTRY, encoding="utf-8"))["items"]}
+    hist = tmp_path / "history.json"
+    shutil.copy(rel.HISTORY, hist)
+    monkeypatch.setattr(rel, "HISTORY", str(hist))
+    monkeypatch.setattr(rel, "_manifest", lambda out=None: {n: {"pass_": True, "fingerprint": "f" * 16, "rev": "-"}
+                                                            for n in reg})
+    return rel, reg, hist
+
+
+def test_held_drawings_are_known_and_cannot_be_approved(monkeypatch, tmp_path):
+    """release/holds.json (resolved from the repository root, whatever the working
+    directory): the stem and its forging dies are on manufacturing / use hold after the
+    ISO load correction (PR #14); approve() refuses a held number and leaves the history."""
+    import pytest
+    rel, reg, hist = _fake_release(monkeypatch, tmp_path)
+    monkeypatch.chdir(tmp_path)
+    h = rel.holds()
+    assert {"AC-1001", "AC-5101", "AC-5102", "AC-5103"} <= set(h) and set(h) <= reg
+    before = hist.read_bytes()
+    with pytest.raises(SystemExit):
+        rel.approve(["AC-1001"], "test")
+    assert hist.read_bytes() == before
+
+
+def test_missing_or_malformed_hold_ledger_fails_closed(monkeypatch, tmp_path):
+    """A missing, unreadable or malformed ledger is not "nothing on hold": approve()
+    refuses every number and the history is not touched."""
+    import pytest
+    rel, reg, hist = _fake_release(monkeypatch, tmp_path)
+    before = hist.read_bytes()
+    bad = {"missing.json": None, "broken.json": "{not json", "wrong.json": '{"hold": {}}',
+           "noconditions.json": '{"holds": {"AC-1101": {"reason": "x", "conditions": []}}}'}
+    for name, text in bad.items():
+        p = tmp_path / name
+        if text is not None:
+            p.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError):
+            rel.holds(str(p))
+        with pytest.raises(SystemExit):
+            rel.approve(["AC-1101"], "test", holds_path=str(p))
+        assert hist.read_bytes() == before, name
+
+
+def test_empty_hold_ledger_allows_approval(monkeypatch, tmp_path):
+    rel, reg, hist = _fake_release(monkeypatch, tmp_path)
+    p = tmp_path / "empty.json"
+    p.write_text('{"holds": {}}', encoding="utf-8")
+    assert rel.holds(str(p)) == {}
+    called = []
+    monkeypatch.setattr(rel.rl.History, "approve", lambda self, *a: called.append(a))
+    monkeypatch.setattr(rel.rl.History, "save", lambda self: None)
+    rel.approve(["AC-1101"], "test", holds_path=str(p))
+    assert called and called[0][0] == "AC-1101"
