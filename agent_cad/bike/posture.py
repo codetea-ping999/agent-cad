@@ -216,9 +216,16 @@ def _torso(r, sit, grip2, dy, elbow):
     return torso, hip_xy(r, sit, torso), sh
 
 
-def solve(A, r: Rider, t: FitTargets = FitTargets(), name: str = "hoods", crank_deg: float = None) -> Pose:
-    P = POSTURES[name]
+def solve(A, r: Rider, t: FitTargets = FitTargets(), name: str = "hoods", crank_deg: float = None,
+          sit=None, hands=None) -> Pose:
+    """sit: (x, z) override of the ischial contact point (standing: off the saddle, dancing.py);
+    hands: override of the hand position ("tops" / "hoods" / "drops")."""
+    P = dict(POSTURES[name])
+    if hands:
+        P["hands"] = hands
     cp = contact(A)
+    if sit is not None:
+        cp["sit"] = tuple(sit)
     crank_deg = A.cfg.drive.crank_deg if crank_deg is None else crank_deg
     hands = A.hand_points[P["hands"]]
     G = {"left": hands["left"][0], "right": hands["right"][0]}

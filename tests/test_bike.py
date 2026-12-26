@@ -347,6 +347,29 @@ def test_loads_hands_braking_sight(bike):
     assert abs(a["wrist_ext_deg"]) < 15 and abs(a["hood_yaw_neutral_deg"] - a["wrist_ext_deg"]) < 1e-9
 
 
+def test_standing_pose_and_rocking(bike):
+    """Dancing: hips off the saddle meet the knee and balance conditions; the bike's rocking
+    is mirror-symmetric over a revolution; wider hands need less push-pull to hold it."""
+    from agent_cad.bike import dancing
+    from agent_cad.bike.rider import FitTargets
+    r, t = bike.cfg.rider, FitTargets()
+    L = bike.skeleton.std.drive.crank_l
+    cyc = {}
+    for hands in ("tops", "drops"):
+        p = dancing.solve(bike, r, t, hands)
+        a = p.angles
+        assert abs(a["knee_bdc_deg"] - dancing.KNEE_MIN_STAND) < 0.5
+        assert abs(a["rider_com_x_mm"] - L / 2) < 1.0
+        assert a["sit_forward_mm"] > 50 and a["sit_rise_mm"] > 0
+        c = dancing.cycle(bike, r, t, p, hands)
+        rows = {q["crank_deg"]: q for q in c["rows"]}
+        assert rows[0.0]["lean_deg"] > 0 and rows[0.0]["lean_deg"] == pytest.approx(-rows[180.0]["lean_deg"], abs=0.2)
+        assert abs(rows[90.0]["lean_deg"]) < 0.1
+        assert rows[0.0]["right_pedal_N"] > r.mass_kg * 9.81 * 0.9        # peak pedal force ~ body weight or more
+        cyc[hands] = rows[0.0]["upright_hand_force_N"]
+    assert cyc["drops"] < cyc["tops"]
+
+
 def test_hood_inward_angle_straightens_wrist():
     from agent_cad.bike import fittings
     from build123d import Vector
