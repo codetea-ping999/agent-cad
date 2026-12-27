@@ -8,3 +8,4 @@ ezdxf
 pytest
 shapely
 pyamg
+bd_warehouse>=0.4
