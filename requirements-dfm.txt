@@ -1,0 +1,5 @@
+# Optional: second-opinion DFM check (agent_cad/verify/dfm_crosscheck.py, scripts/dfm_crosscheck.py).
+# text-to-cad's "cad" package, MIT: https://github.com/earthtojake/text-to-cad
+# Pinned: its rule tables change between releases; bump deliberately and compare out/dfm/summary.json.
+-r requirements.txt
+cad[build123d]==0.11.30
