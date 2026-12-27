@@ -11,8 +11,11 @@ from agent_cad.parts import stem_drawing
 from agent_cad.drawing.render import to_pdf, to_dxf
 from agent_cad.drawing.check import check_sheet
 
+# 2026-12: body section enlarged for the ISO 4210-5 out-of-phase fatigue case (the
+# bar-clamp / body junction twists): 21x24 -> 25x27 (6061, StemParams defaults) / 22x24 (7075), junction r5, bar clamp wall 3.5
 CASES = {"stem90_6061": StemParams(),
-         "stem110_-17_7075": StemParams(length=110, angle_deg=-17, material="A7075-T6", mass_target_g=165)}
+         "stem110_-17_7075": StemParams(length=110, angle_deg=-17, material="A7075-T6", body_w=22.0, body_h=24.0,
+                                        body_w_end=22.0, body_h_end=24.0)}
 BODY_RGB, FP_RGB = (0.604, 0.643, 0.694), (0.788, 0.541, 0.239)
 
 

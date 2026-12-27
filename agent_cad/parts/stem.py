@@ -23,15 +23,16 @@ class StemParams:
     stack_h: float = 40.0
     # sizing
     steerer_wall: float = 3.0
-    bar_wall: float = 3.0
+    bar_wall: float = 3.5
     bar_clamp_w: float = 40.0
-    body_w: float = 21.0
-    body_h: float = 24.0
+    # 2026-12 rev: section enlarged for the ISO 4210-5 out-of-phase fatigue case (was 21x24 -> 20.5x22)
+    body_w: float = 25.0
+    body_h: float = 27.0
     body_r: float = 6.0           # corner radius of body section
-    body_w_end: float = 20.5       # section at bar end (0 -> same as start; taper follows bending moment)
-    body_h_end: float = 22.0
-    junction_r: float = 3.0       # fillet where body meets clamps
-    light_d: float = 16.5         # lightening bore along stem axis
+    body_w_end: float = 25.0       # section at bar end (0 -> same as start; taper follows bending moment)
+    body_h_end: float = 27.0
+    junction_r: float = 5.0       # fillet where body meets clamps
+    light_d: float = 17.0         # lightening bore along stem axis
     # steerer clamp
     slot_w: float = 2.5
     ear_half_w: float = 10.0      # half width of pinch ear (Y)
@@ -57,7 +58,7 @@ class StemParams:
     tap_depth: float = 10.0
     material: str = "A6061-T6"
     density_g_cm3: float = 0.0    # 0 -> from material table
-    mass_target_g: float = 145.0
+    mass_target_g: float = 165.0
 
 def frame(p):
     a = math.radians(p.angle_deg)

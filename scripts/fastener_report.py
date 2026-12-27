@@ -96,7 +96,9 @@ def _opening_note(op):
     if "static" not in op:
         return f"スリットを開く軸力: {op['model']}。"
     ub = op["upper_bound_N"]
-    return (f"スリットを開く軸力 (FEA, {op['model']}): 静的前方曲げ {op['static']:.0f} N、疲労 {op['fatigue']:.0f} N "
+    gc = op.get("governing_case", {})
+    return (f"スリットを開く軸力 (FEA, {op['model']}): 静的 {op['static']:.0f} N ({gc.get('static', '')})、"
+            f"疲労 {op['fatigue']:.0f} N ({gc.get('fatigue', '')}) "
             f"(1 本あたり、上側ボルト)。曲げモーメントを締結高さで割って 1 本で受ける上限見積り "
             f"({ub['static']:g} / {ub['fatigue']:g} N) に対し、大半はステアラとの接触で受ける。")
 

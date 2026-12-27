@@ -76,10 +76,22 @@ def _slotted_ring_compliance(r_mean, t, w, E):
     return 2 * math.pi * r_mean / (E * t * w)
 
 
-def _stem_fatigue_N(p, kind="fatigue"):
-    """Largest forward bending (downward) load of the stem's load cases of a kind."""
+def _stem_cases(kind):
+    """The stem's load cases of a kind ("static" includes stage 2 forward bending)."""
     from .stem_verify import LOAD_CASES
-    return max(-lc.force_N[2] for lc in LOAD_CASES if lc.kind == kind)
+    kinds = ("static", "ultimate") if kind == "static" else (kind,)
+    return [lc for lc in LOAD_CASES if lc.kind in kinds]
+
+
+def _stem_clamp_moment_Nmm(p, lc):
+    """Bending moment of a stem load case at the steerer clamp (about the stack mid-height,
+    the component square to the steerer axis)."""
+    import numpy as np
+    from .stem_verify import loads_of
+    d, n, S, B = stem_mod.frame(p)
+    F, M = loads_of(p, lc)
+    MS = M + np.cross(np.array([B.X - S.X, B.Y - S.Y, B.Z - S.Z]), F)
+    return float(np.hypot(MS[0], MS[1]))
 
 
 def pinch_opening_load(p, body=None, h=2.0):
@@ -123,12 +135,23 @@ def pinch_opening_load(p, body=None, h=2.0):
     C = np.column_stack([opening(rhs(face(k, 1), (0.0, F, 0.0)) + rhs(face(k, -1), (0.0, -F, 0.0))) / F
                          for k in (0, 1)])
     out = {"model": f"本体+ステアラ管 (肉厚 {STEERER_WALL:g} mm, 下端固定) 一体, h {h:g} mm", "per_bolt_N": {}}
+    from .stem_verify import loads_of
+    Bp = stem_mod.frame(p)[3]
+    out["governing_case"] = {}
     for kind in ("static", "fatigue"):
-        Fz = _stem_fatigue_N(p, kind)
-        FA = np.linalg.solve(C, opening(rhs(bar, (0.0, 0.0, -Fz))))
-        out["per_bolt_N"][kind] = [round(float(x), 1) for x in FA]
-        out[kind] = max(0.0, float(FA.max()))
-    out["upper_bound_N"] = {k: round(_stem_fatigue_N(p, k) * p.length / p.stack_h, 1) for k in ("static", "fatigue")}
+        best = None
+        for lc in _stem_cases(kind):
+            F, M = loads_of(p, lc)
+            # fully reversed fatigue: both signs open one of the bolts
+            for sgn in ((1, -1) if kind == "fatigue" else (1,)):
+                FA = np.linalg.solve(C, opening(rhs(bar, sgn * F, sgn * M, (Bp.X, Bp.Y, Bp.Z))))
+                if best is None or FA.max() > best[0].max():
+                    best = (FA, lc.name)
+        out["per_bolt_N"][kind] = [round(float(x), 1) for x in best[0]]
+        out["governing_case"][kind] = best[1]
+        out[kind] = max(0.0, float(best[0].max()))
+    out["upper_bound_N"] = {k: round(max(_stem_clamp_moment_Nmm(p, lc) for lc in _stem_cases(k)) / p.stack_h, 1)
+                            for k in ("static", "fatigue")}
     return out
 
 
@@ -155,8 +178,8 @@ def pinch_joint(p, bolt=None, torque=None, opening=None):
               embed_extra_um=2 * math.pi * e,
               # the stem's forward-bending fatigue moment at the steerer clamp, as a couple over the
               # clamp height taken by one bolt (upper bound of the slot-opening load)
-              FA_static_N=opening["static"] if opening else _stem_fatigue_N(p, "static") * p.length / p.stack_h,
-              FA_alt_N=opening["fatigue"] if opening else _stem_fatigue_N(p) * p.length / p.stack_h,
+              FA_static_N=opening["static"] if opening else max(_stem_clamp_moment_Nmm(p, lc) for lc in _stem_cases("static")) / p.stack_h,
+              FA_alt_N=opening["fatigue"] if opening else max(_stem_clamp_moment_Nmm(p, lc) for lc in _stem_cases("fatigue")) / p.stack_h,
               # F_req comes from the steerer torsion test, a separate test from the bending tests
               load_with_req=False,
               F_req_N=F_req,
@@ -261,10 +284,13 @@ def bar_torque_demand(p, bar=None):
     for lc in hv.LOAD_CASES:
         q = pts[lc.where]
         F = np.array(lc.force_N)
+        if lc.name.endswith("_stem_axis"):                     # ISO in-phase: along this stem's own axis
+            F = np.linalg.norm(F) * axis
         My = q[2] * F[0] - q[0] * F[2]                        # about the bar axis (Y), one side
         both = 2 if lc.phase > 0 else 0                        # out of phase: the two sides cancel
         pull = float(max(F @ axis, 0.0))                       # pushes the bar toward the faceplate
         if lc.kind == "fatigue":
+            pull = float(abs(F @ axis))                        # fully reversed: either sign pulls once a cycle
             out["fatigue_peak_Nm"] = max(out["fatigue_peak_Nm"], float(abs(My)) * both / 1000)
             out["fatigue_pull_N"] = max(out["fatigue_pull_N"], pull * 2)
         else:

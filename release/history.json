@@ -27,9 +27,9 @@
   {
    "approved_by": null,
    "approved_on": null,
-   "change": "指紋に形状署名を追加（図面内容は同一）",
-   "date": "2026-11-30",
-   "fingerprint": "6068903936c467bd",
+   "change": "本体断面25×27・接合部R5（ISO疲労）",
+   "date": "2026-12-06",
+   "fingerprint": "3adf1d0ab0288368",
    "rev": "C"
   }
  ],
@@ -53,9 +53,9 @@
   {
    "approved_by": null,
    "approved_on": null,
-   "change": "指紋に形状署名を追加（図面内容は同一）",
-   "date": "2026-11-30",
-   "fingerprint": "53616b1fac05fa79",
+   "change": "バークランプ肉厚3.5（本体改訂に追従）",
+   "date": "2026-12-06",
+   "fingerprint": "0ecb6ca2b8c3f707",
    "rev": "B"
   }
  ],
@@ -133,9 +133,9 @@
   {
    "approved_by": null,
    "approved_on": null,
-   "change": "指紋に形状署名を追加（図面内容は同一）",
-   "date": "2026-11-30",
-   "fingerprint": "8db4869b315be971",
+   "change": "製品図 AC-1001 改訂Cに追従",
+   "date": "2026-12-06",
+   "fingerprint": "e33e91e42497f0d6",
    "rev": "C"
   }
  ],
@@ -167,9 +167,9 @@
   {
    "approved_by": null,
    "approved_on": null,
-   "change": "指紋に形状署名を追加（図面内容は同一）",
-   "date": "2026-11-30",
-   "fingerprint": "67ab09ee4eed08d4",
+   "change": "製品図 AC-1001 改訂Cに追従",
+   "date": "2026-12-06",
+   "fingerprint": "7c136df3b7f12f68",
    "rev": "C"
   }
  ],
@@ -201,9 +201,9 @@
   {
    "approved_by": null,
    "approved_on": null,
-   "change": "指紋に形状署名を追加（図面内容は同一）",
-   "date": "2026-11-30",
-   "fingerprint": "aafd2f19370ab750",
+   "change": "製品図 AC-1001 改訂Cに追従",
+   "date": "2026-12-06",
+   "fingerprint": "41908c27a6515e9f",
    "rev": "C"
   }
  ],
