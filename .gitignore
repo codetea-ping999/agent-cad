@@ -5,3 +5,5 @@ out/
 .pytest_cache/
 .venv/
 venv/
+node_modules/
+agent_cad/viewer/ui/dist/test-host.js
