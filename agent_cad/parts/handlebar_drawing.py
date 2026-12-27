@@ -68,8 +68,8 @@ def _surf(f):
     return BRepAdaptor_Surface(f.wrapped)
 
 
-def measure(p, bar):
-    """Read the bar back from the B-rep."""
+def measure(p, bar, walls=True):
+    """Read the bar back from the B-rep (walls=False: without the wall sections)."""
     m = {}
     ends = []
     for f in bar.faces():
@@ -125,6 +125,8 @@ def measure(p, bar):
             continue                                   # a blend of the taper (revolved about the bar axis)
         tori.append(t.MajorRadius())
     m["tori"] = tori
+    if not walls:
+        return m
     # walls: sections normal to the centreline at stations
     sol = hb.solve(p)
     a, b, n, c, d = hb.zones(p)
