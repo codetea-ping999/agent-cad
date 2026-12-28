@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="380" viewBox="0 0 1080 380" font-family="Arial,sans-serif" fill="#effaff"><title>Die assembly · illustrative example</title>
+<rect x="0" y="0" width="1080" height="380" rx="0" fill="#0c2034"/>
+<defs><pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#203f57"/></pattern></defs><rect width="1080" height="380" fill="url(#grid)"/>
+<text x="38" y="52" font-weight="700" font-size="22" fill="#82dee7">01   /   DIE ASSEMBLY</text>
+<path d="M55 290L635 93" stroke="#9cdbe9" stroke-dasharray="8 5"/>
+<g transform="translate(456 73) skewY(-19)" stroke="#abeaff" stroke-width="2">
+<path fill="#285378" d="M0 0L-40 -36H96L136 0Z"/><path fill="#173956" d="M0 0L-40 -36V116L0 152Z"/><path fill="#326990" d="M0 0H136V152H0Z"/><path fill="#102c46" d="M26 24H109V54H79V126H26Z"/>
+<circle cx="13" cy="13" r="5" fill="#072039"/>
+<circle cx="123" cy="13" r="5" fill="#072039"/>
+<circle cx="13" cy="139" r="5" fill="#072039"/>
+<circle cx="123" cy="139" r="5" fill="#072039"/>
+</g>
+<g transform="translate(287 134) skewY(-19)" stroke="#abeaff" stroke-width="2">
+<path fill="#ffad50" stroke="#ffdc9e" d="M0 0H106V38H66V119H0Z"/><circle cx="31" cy="28" r="13" fill="#142a41"/><circle cx="31" cy="90" r="13" fill="#142a41"/>
+</g>
+<g transform="translate(104 197) skewY(-19)" stroke="#abeaff" stroke-width="2">
+<path fill="#285378" d="M0 0L-40 -36H96L136 0Z"/><path fill="#173956" d="M0 0L-40 -36V116L0 152Z"/><path fill="#326990" d="M0 0H136V152H0Z"/><path fill="#102c46" d="M26 24H109V54H79V126H26Z"/>
+<circle cx="13" cy="13" r="5" fill="#072039"/>
+<circle cx="123" cy="13" r="5" fill="#072039"/>
+<circle cx="13" cy="139" r="5" fill="#072039"/>
+<circle cx="123" cy="139" r="5" fill="#072039"/>
+</g>
+<rect x="667" y="42" width="2" height="296" rx="0" fill="#46728b"/>
+<text x="711" y="92" font-weight="700" font-size="21" fill="#82dee7">02   /   EXPORT</text>
+<text x="711" y="150" font-weight="700" font-size="46" fill="#effaff">STEP AP242</text>
+<text x="711" y="236" font-weight="700" font-size="21" fill="#ffbb62">03   /   INSPECT</text>
+<text x="711" y="294" font-weight="700" font-size="46" fill="#effaff">JSON report</text>
+</svg>

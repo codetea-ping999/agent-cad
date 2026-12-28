@@ -8,6 +8,34 @@
 >
 > 出図済み・承認済みの旧版（改訂Bを含む）も対象です。保留が正式に解除されるまで、対象図面や既存の出力パッケージを製造に使わず、対象の部品・金型も使用しないでください。
 > [強度解析の見直し（PR #14）](https://github.com/codetea-ping999/agent-cad/pull/14)の進行やマージは、保留の解除を意味しません。
+>
+> **Manufacturing and use on hold · AC-1001, AC-5101, AC-5102, AC-5103.** This includes previously approved or issued revisions, including B. Do not manufacture from existing drawings or packages, or use the affected parts or dies. Progress on PR #14 or its merge does not lift the hold.
+
+## From a Python model to a STEP report / モデルから検査結果まで
+
+![Exploded schematic of a casting between two die halves, with STEP and JSON outputs](die-flow.svg)
+
+*Original schematic of a fictional part. No dimensions or test results are implied. / 架空の部品を使った模式図です。寸法や検査結果を示すものではありません。*
+
+Define part geometry in Python with build123d and OpenCascade. The die-casting example generates a bracket, casting and tooling, then checks the exported STEP files against the source shapes.
+
+Python で部品形状を定義します。ダイカストの例ではブラケット、鋳物、金型を生成し、書き出した STEP を元の形状と照合します。
+
+### First example / 最初の実行例
+
+Use Python 3.12 as in [CI](.github/workflows/ci.yml). In an isolated environment at the repository root, run the following commands. Linux users can find the native graphics libraries and fonts in the workflow.
+
+[CI](.github/workflows/ci.yml) と同じ Python 3.12 を使い、リポジトリ直下で仮想環境を有効にして実行します。Linux の描画ライブラリとフォントは同じ設定ファイルを参照してください。
+
+```sh
+python -m pip install -r requirements.txt
+python -m scripts.make_diecast
+```
+
+1. **Geometry / 形状** — Open `out/*_die_assembly.step` to inspect the assembly. 金型全体と各部品の STEP を見比べます。
+2. **Checks / 検査** — In `out/*_diecast_report.json`, inspect `step_exchange` for each export and `failed` for failed checks. ファイルごとの検査結果と不合格項目を確認します。
+
+These automated checks do not establish CATIA compatibility or authorize production. CATIA import and physical fit remain unverified here. 自動検査だけでは CATIA での読み込みや製造可否は判断できません。実機での読み込みと現物の組み付けは未確認です。
 
 ## 構成
 
